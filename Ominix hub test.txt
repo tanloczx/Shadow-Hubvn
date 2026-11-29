@@ -474,15 +474,20 @@ local function onCharacterSpawned(char)
 	lastAppliedAlien = nil
 	isHealingRetreat = false
 	task.spawn(function()
-		local hum = char:WaitForChild("Humanoid", 10)
-		local root = char:WaitForChild("HumanoidRootPart", 10)
+		local hum = char:WaitForChild("Humanoid", 15)
+		local root = char:WaitForChild("HumanoidRootPart", 15)
 		if not hum or not root then return end
 
 		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
-			task.wait(0.8)
-			if cfg.AutoTransform and cfg.SelectedAlien ~= "None" then
-				doTransform(cfg.SelectedAlien)
-				lastAppliedAlien = cfg.SelectedAlien
+			task.wait(1.5)
+			for _ = 1, 4 do
+				if not cfg.AutoTransform or not cfg.SelectedAlien or cfg.SelectedAlien == "None" then break end
+				if char.Parent and hum.Health > 0 then
+					lastTransformAttempt = 0
+					doTransform(cfg.SelectedAlien)
+					lastAppliedAlien = cfg.SelectedAlien
+				end
+				task.wait(1.2)
 			end
 		end
 
@@ -497,6 +502,23 @@ player.CharacterAdded:Connect(onCharacterSpawned)
 if player.Character then
 	onCharacterSpawned(player.Character)
 end
+
+task.spawn(function()
+	task.wait(2)
+	if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
+		for _ = 1, 4 do
+			if not cfg.AutoTransform or not cfg.SelectedAlien or cfg.SelectedAlien == "None" then break end
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if char and hum and hum.Health > 0 then
+				lastTransformAttempt = 0
+				doTransform(cfg.SelectedAlien)
+				lastAppliedAlien = cfg.SelectedAlien
+			end
+			task.wait(1.2)
+		end
+	end
+end)
 
 task.spawn(function()
 	while task.wait(0.8) do
