@@ -831,6 +831,17 @@ local controlsToHide = {
 	autoTransformBtn, dropOS, dropAF, dropUlt, untransformBtn
 }
 
+dropdownList.Parent = screenGui
+dropdownList.ZIndex = 100
+
+local function updateDropdownPosition()
+	local absPos = dropdownBtn.AbsolutePosition
+	local absSize = dropdownBtn.AbsoluteSize
+	local listHeight = math.min(#DropdownValues * 28, 175)
+	dropdownList.Size = UDim2.new(0, absSize.X, 0, listHeight)
+	dropdownList.Position = UDim2.new(0, absPos.X, 0, absPos.Y + absSize.Y + 4)
+end
+
 local function toggleDropdown(forceState)
 	if forceState ~= nil then
 		isDropdownOpen = forceState
@@ -838,9 +849,15 @@ local function toggleDropdown(forceState)
 		isDropdownOpen = not isDropdownOpen
 	end
 
+	if isDropdownOpen then
+		updateDropdownPosition()
+	end
+
 	dropdownList.Visible = isDropdownOpen
 	for _, ctrl in ipairs(controlsToHide) do
-		ctrl.Visible = not isDropdownOpen
+		if ctrl then
+			ctrl.Visible = not isDropdownOpen
+		end
 	end
 	dropdownBtn.Text = "  " .. tostring(cfg.SelectedLocation) .. (isDropdownOpen and "  ▲" or "  ▼")
 end
@@ -856,12 +873,12 @@ for i, locName in ipairs(DropdownValues) do
 	itemBtn.TextXAlignment = Enum.TextXAlignment.Left
 	itemBtn.TextTruncate = Enum.TextTruncate.AtEnd
 	itemBtn.BorderSizePixel = 0
-	itemBtn.ZIndex = 21
+	itemBtn.ZIndex = 101
 	itemBtn.LayoutOrder = i
 	itemBtn.Parent = dropdownList
 	Instance.new("UICorner", itemBtn).CornerRadius = UDim.new(0, 5)
 
-	itemBtn.MouseButton1Click:Connect(function()
+	itemBtn.Activated:Connect(function()
 		cfg.SelectedLocation = locName
 		saveConfig()
 		toggleDropdown(false)
@@ -871,12 +888,18 @@ end
 
 dropdownList.CanvasSize = UDim2.new(0, 0, 0, #DropdownValues * 28)
 
-dropdownBtn.MouseButton1Click:Connect(function()
+dropdownBtn.Activated:Connect(function()
 	toggleDropdown()
 end)
 
-tpNowBtn.MouseButton1Click:Connect(function()
+tpNowBtn.Activated:Connect(function()
 	teleportAndInteract(cfg.SelectedLocation)
+end)
+
+mainFrame:GetPropertyChangedSignal("Position"):Connect(function()
+	if isDropdownOpen then
+		updateDropdownPosition()
+	end
 end)
 
 -- Nút Thu Nhỏ (-)
