@@ -426,7 +426,7 @@ screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = guiParent
 
-local FULL_SIZE = UDim2.new(0, 325, 0, 610)
+local FULL_SIZE = UDim2.new(0, 320, 0, 290)
 local MINI_SIZE = UDim2.new(0, 325, 0, 38)
 
 local mainFrame = Instance.new("Frame")
@@ -497,10 +497,13 @@ closeBtn.Parent = topBar
 Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
 
 -- Khung nội dung
-local body = Instance.new("Frame")
+local body = Instance.new("ScrollingFrame")
 body.Size = UDim2.new(1, -20, 1, -46)
 body.Position = UDim2.new(0, 10, 0, 42)
 body.BackgroundTransparency = 1
+body.BorderSizePixel = 0
+body.ScrollBarThickness = 4
+body.CanvasSize = UDim2.new(0, 0, 0, 520)
 body.Parent = mainFrame
 
 -- Trạng thái hoạt động
