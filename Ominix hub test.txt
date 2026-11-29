@@ -113,14 +113,40 @@ local function disableSkyHide(clearAnchor)
 	end
 end
 
-local function triggerAlienTransform(alienName)
+local function resolveTransformFn()
+	if type(f4) == "function" then
+		return f4
+	end
+	for _, v in pairs(getgenv and getgenv() or {}) do
+		if type(v) == "function" and tostring(v):find("f4") then
+			return v
+		end
+	end
+	return nil
+end
+
+local function doTransform(alienName)
 	if not alienName or alienName == "None" or alienName == "Human" then return end
-	if tick() - lastTransformAttempt < 1.2 then return end
+	if tick() - lastTransformAttempt < 1 then return end
 	lastTransformAttempt = tick()
 
+	local fn = resolveTransformFn()
+	if fn then
+		pcall(fn, alienName)
+	end
+
 	pcall(function()
-		if type(f4) == "function" then
-			f4(alienName)
+		local misc = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Misc")
+		if misc and misc:IsA("ModuleScript") then
+			local m = require(misc)
+			if m and m.ClassUtilites and m.ClassUtilites.Ominitrix then
+				for k, v in pairs(m.ClassUtilites.Ominitrix) do
+					if type(v) == "function" and tostring(k):lower():find("trans") then
+						pcall(v, player, alienName)
+						pcall(v, alienName)
+					end
+				end
+			end
 		end
 	end)
 
@@ -138,15 +164,39 @@ local function triggerAlienTransform(alienName)
 			if rem then
 				if rem:IsA("RemoteEvent") then
 					pcall(function() rem:FireServer(alienName) end)
+					pcall(function() rem:FireServer(alienName:lower()) end)
 					pcall(function() rem:FireServer({Alien = alienName}) end)
 				elseif rem:IsA("RemoteFunction") then
 					task.spawn(function()
 						pcall(function() rem:InvokeServer(alienName) end)
+						pcall(function() rem:InvokeServer(alienName:lower()) end)
 					end)
 				end
 			end
 		end
 	end)
+
+	pcall(function()
+		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+			local n = obj.Name:lower()
+			if (n:find("transform") or n:find("omnitrix") or n:find("alien") or n:find("morph")) and not n:find("untransform") then
+				if obj:IsA("RemoteEvent") then
+					pcall(function() obj:FireServer(alienName) end)
+					pcall(function() obj:FireServer(alienName:lower()) end)
+					pcall(function() obj:FireServer({Alien = alienName}) end)
+				elseif obj:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() obj:InvokeServer(alienName) end)
+						pcall(function() obj:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+end
+
+local function triggerAlienTransform(alienName)
+	doTransform(alienName)
 end
 
 local function runUntransform()
@@ -431,7 +481,7 @@ local function onCharacterSpawned(char)
 		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
 			task.wait(0.8)
 			if cfg.AutoTransform and cfg.SelectedAlien ~= "None" then
-				triggerAlienTransform(cfg.SelectedAlien)
+				doTransform(cfg.SelectedAlien)
 				lastAppliedAlien = cfg.SelectedAlien
 			end
 		end
@@ -449,7 +499,7 @@ if player.Character then
 end
 
 task.spawn(function()
-	while task.wait(0.75) do
+	while task.wait(0.8) do
 		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
 			pcall(function()
 				local char = player.Character
@@ -458,10 +508,10 @@ task.spawn(function()
 					local attrAlien = char:GetAttribute("Alien") or char:GetAttribute("CurrentAlien") or player:GetAttribute("Alien")
 					if attrAlien then
 						if tostring(attrAlien):lower() ~= tostring(cfg.SelectedAlien):lower() then
-							triggerAlienTransform(cfg.SelectedAlien)
+							doTransform(cfg.SelectedAlien)
 						end
 					elseif lastAppliedAlien ~= cfg.SelectedAlien then
-						triggerAlienTransform(cfg.SelectedAlien)
+						doTransform(cfg.SelectedAlien)
 						lastAppliedAlien = cfg.SelectedAlien
 					end
 				end
@@ -907,8 +957,8 @@ local function createSlider(parent, labelText, minVal, maxVal, initialVal, onCha
 	fill.BorderSizePixel = 0
 	fill.Parent = track
 	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
-
-	local knob = Instance.new("TextButton")
+    
+    local knob = Instance.new("TextButton")
 	knob.Size = UDim2.new(0, 16, 0, 16)
 	knob.Position = UDim2.new(0, -8, 0.5, -8)
 	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
@@ -1011,19 +1061,19 @@ local raidTab = createTab("Auto Raid", 2)
 
 createDropdown(alienTab, "Chọn Alien biến hình", AllAliensList, cfg.SelectedAlien, function(chosen)
 	cfg.SelectedAlien = chosen
+	lastAppliedAlien = nil
 	saveConfig()
 	if cfg.AutoTransform and chosen ~= "None" then
-		lastAppliedAlien = nil
-		triggerAlienTransform(chosen)
+		doTransform(chosen)
 	end
 end)
 
 createToggle(alienTab, "Bật biến hình & Tự động biến hình lại khi hồi sinh", cfg.AutoTransform, function(enabled)
 	cfg.AutoTransform = enabled
+	lastAppliedAlien = nil
 	saveConfig()
 	if enabled and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
-		lastAppliedAlien = nil
-		triggerAlienTransform(cfg.SelectedAlien)
+		doTransform(cfg.SelectedAlien)
 	end
 end)
 
