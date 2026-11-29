@@ -1,0 +1,940 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ==========================================
+-- 1. HỆ THỐNG LƯU CONFIG TOÀN DIỆN
+-- ==========================================
+local CONFIG_FOLDER = "OmniX_AutoRaids"
+local CONFIG_FILE = CONFIG_FOLDER .. "/full_config.json"
+
+local defaultConfig = {
+	SelectedLocation = "None",
+	AutoTPOnRejoin = false,
+	AutoRaid = false,
+	HoverDistance = 11,
+	SkyHide = false,
+	SkyHeight = 1500,
+	AutoSkyHealRetreat = true,
+	SelectedAlien = "None",
+	AutoTransform = false,
+	Minimized = false,
+	PosX = 30,
+	PosY = 90
+}
+
+local cfg = {}
+for k, v in pairs(defaultConfig) do
+	cfg[k] = v
+end
+
+local function saveConfig()
+	pcall(function()
+		if makefolder and isfolder and not isfolder(CONFIG_FOLDER) then
+			makefolder(CONFIG_FOLDER)
+		end
+		if writefile then
+			writefile(CONFIG_FILE, HttpService:JSONEncode(cfg))
+		end
+		-- Đồng bộ thêm file lẻ để tương thích ngược nếu cần
+		if writefile then
+			writefile("AM_AutoRaid_State.txt", cfg.AutoRaid and "true" or "false")
+			writefile("AM_SkyHide_State.txt", cfg.SkyHide and "true" or "false")
+		end
+	end)
+end
+
+local function loadConfig()
+	pcall(function()
+		if isfile and isfile(CONFIG_FILE) and readfile then
+			local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
+			if type(data) == "table" then
+				for k, v in pairs(defaultConfig) do
+					if data[k] ~= nil then
+						cfg[k] = data[k]
+					end
+				end
+			end
+		end
+	end)
+end
+
+loadConfig()
+
+-- ==========================================
+-- 2. DANH SÁCH ĐỊA ĐIỂM RAIDS & DUNGEONS
+-- ==========================================
+local RaidLocations = {
+	["Lv 0 - Defense of the Earth (Raid)"] = Vector3.new(-1173, 7, -3452),
+	["Lv 10 - Minigames"] = Vector3.new(-1076, 8, -6624),
+	["Lv 25 - Defense of the Earth 2 (Raid)"] = Vector3.new(-1014, 7, -3290),
+	["Lv 50 - Primary instinct (Raid)"] = Vector3.new(254, 6, -915),
+	["Lv 75 - Limaxes (Tower Attack)"] = Vector3.new(-394, -140, 1112),
+	["Lv 125 - The big beetle (Tower Attack)"] = Vector3.new(4385, -36, -6212),
+	["Lv 150 - The Florest of Terror (Tower Attack)"] = Vector3.new(4178, 4, -4207),
+	["Lv 250 - Cracking Up Laughing (Dungeon)"] = Vector3.new(8907, 87, -11458),
+	["Lv 500 - Vilgax Attack (Raid)"] = Vector3.new(-19900, 3557, -16050),
+	["Lv 800 - On our honor! (Raid)"] = Vector3.new(2503, 297, -7038),
+	["Lv 1000 - Temple of the Sun (Dungeon)"] = Vector3.new(6215, 4, -7592),
+	["Lv 1700 - Supreme invasion! (Raid)"] = Vector3.new(6015, 392, -1279),
+	["Lv 2500 - Infinity 1 (Dungeon)"] = Vector3.new(-919, 22, 91981),
+	["Lv 2750 - Perplexahedron (Dungeon)"] = Vector3.new(78694, 2495, -3055),
+	["Lv 3500 - Malware (Raid)"] = Vector3.new(89440, 129, -75254),
+	["Lv 5000 - Vilgax AF / The revenge (Raid)"] = Vector3.new(-6258, 121, 2195),
+	["Lv 5500 - Turnaround / Albedo (Dungeon)"] = Vector3.new(18265, 4139, 9042),
+	["Lv 16000 - United / Aggregor (Dungeon)"] = Vector3.new(-4270, 8, 2508),
+	["Lv 17000 - Zombie Girls (Raid)"] = Vector3.new(605, 131, -1841),
+	["Lv 20000 - Déjà Vu (Raid)"] = Vector3.new(-4038, 37, 2214),
+}
+
+local DropdownValues = {
+	"None",
+	"Lv 0 - Defense of the Earth (Raid)",
+	"Lv 10 - Minigames",
+	"Lv 25 - Defense of the Earth 2 (Raid)",
+	"Lv 50 - Primary instinct (Raid)",
+	"Lv 75 - Limaxes (Tower Attack)",
+	"Lv 125 - The big beetle (Tower Attack)",
+	"Lv 150 - The Florest of Terror (Tower Attack)",
+	"Lv 250 - Cracking Up Laughing (Dungeon)",
+	"Lv 500 - Vilgax Attack (Raid)",
+	"Lv 800 - On our honor! (Raid)",
+	"Lv 1000 - Temple of the Sun (Dungeon)",
+	"Lv 1700 - Supreme invasion! (Raid)",
+	"Lv 2500 - Infinity 1 (Dungeon)",
+	"Lv 2750 - Perplexahedron (Dungeon)",
+	"Lv 3500 - Malware (Raid)",
+	"Lv 5000 - Vilgax AF / The revenge (Raid)",
+	"Lv 5500 - Turnaround / Albedo (Dungeon)",
+	"Lv 16000 - United / Aggregor (Dungeon)",
+	"Lv 17000 - Zombie Girls (Raid)",
+	"Lv 20000 - Déjà Vu (Raid)",
+}
+
+-- ==========================================
+-- 3. LOGIC SKY HIDE (TRỐN TRÊN TRỜI / HỒI MÁU)
+-- ==========================================
+local skyHideActive = false
+local baseGroundCFrame = nil
+local skyHideConnection = nil
+local isHealingRetreat = false
+
+local function clearSkyForces(hrp)
+	if not hrp then return end
+	local bg = hrp:FindFirstChild("AM_SkyBodyGyro")
+	if bg then bg:Destroy() end
+	local bv = hrp:FindFirstChild("AM_SkyBodyVelocity")
+	if bv then bv:Destroy() end
+end
+
+local function enableSkyHide(saveState)
+	if saveState then
+		cfg.SkyHide = true
+		_G.OmniX_SkyHideState = true
+		saveConfig()
+	end
+
+	if skyHideActive then return end
+	skyHideActive = true
+
+	local char = player.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hrp then
+		baseGroundCFrame = hrp.CFrame
+		hrp.CFrame = CFrame.new(baseGroundCFrame.Position + Vector3.new(0, cfg.SkyHeight, 0))
+	end
+
+	if skyHideConnection then skyHideConnection:Disconnect() end
+	skyHideConnection = RunService.Heartbeat:Connect(function()
+		if not skyHideActive then return end
+		pcall(function()
+			local c = player.Character
+			local root = c and c:FindFirstChild("HumanoidRootPart")
+			local hum = c and c:FindFirstChildOfClass("Humanoid")
+			if not root or not hum or hum.Health <= 0 then return end
+
+			if not baseGroundCFrame then
+				baseGroundCFrame = root.CFrame
+			end
+
+			local bg = root:FindFirstChild("AM_SkyBodyGyro")
+			if not bg then
+				bg = Instance.new("BodyGyro")
+				bg.Name = "AM_SkyBodyGyro"
+				bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+				bg.P = 50000
+				bg.D = 100
+				bg.Parent = root
+			end
+
+			local bv = root:FindFirstChild("AM_SkyBodyVelocity")
+			if not bv then
+				bv = Instance.new("BodyVelocity")
+				bv.Name = "AM_SkyBodyVelocity"
+				bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+				bv.Velocity = Vector3.zero
+				bv.Parent = root
+			end
+
+			local targetSky = CFrame.new(baseGroundCFrame.Position + Vector3.new(0, cfg.SkyHeight, 0))
+			root.CFrame = targetSky
+			bg.CFrame = targetSky
+			bv.Velocity = Vector3.zero
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+		end)
+	end)
+end
+
+local function disableSkyHide(saveState)
+	skyHideActive = false
+	if saveState then
+		cfg.SkyHide = false
+		_G.OmniX_SkyHideState = false
+		saveConfig()
+	end
+
+	if skyHideConnection then
+		skyHideConnection:Disconnect()
+		skyHideConnection = nil
+	end
+
+	pcall(function()
+		local c = player.Character
+		local root = c and c:FindFirstChild("HumanoidRootPart")
+		if root then
+			clearSkyForces(root)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			if baseGroundCFrame then
+				root.CFrame = baseGroundCFrame
+			end
+		end
+	end)
+	baseGroundCFrame = nil
+end
+
+-- ==========================================
+-- 4. LOGIC AUTO RAID TỰ BẮT WAVE MỚI LIÊN TỤC
+-- ==========================================
+local statusTextObj = nil
+local function setStatus(text)
+	if statusTextObj then
+		statusTextObj.Text = text
+	end
+end
+
+-- Tìm quái vật sống gần nhất (hỗ trợ cả thư mục NPC DAMAGE lẫn mọi NPC trong Workspace)
+local function findNearestAliveEnemy(myPos)
+	local nearestModel = nil
+	local nearestRoot = nil
+	local shortestDist = math.huge
+
+	-- Ưu tiên tìm trong NPC DAMAGE trước (cấu trúc chuẩn của Omni X)
+	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
+	local searchList = npcFolder and npcFolder:GetChildren() or workspace:GetDescendants()
+
+	for _, obj in ipairs(searchList) do
+		local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
+		if model and model:IsA("Model") and model ~= player.Character and not Players:GetPlayerFromCharacter(model) then
+			local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
+			local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+
+			if hum and hum.Health > 0 and root then
+				local dist = (root.Position - myPos).Magnitude
+				if dist < shortestDist then
+					shortestDist = dist
+					nearestModel = model
+					nearestRoot = root
+				end
+			end
+		end
+	end
+
+	return nearestModel, nearestRoot
+end
+
+-- Kích hoạt đòn đánh liên tục & mở rộng SimulationRadius
+local lastAttackTime = 0
+local function performAttack()
+	if tick() - lastAttackTime < 0.12 then return end
+	lastAttackTime = tick()
+
+	pcall(function()
+		if sethiddenproperty then
+			sethiddenproperty(player, "SimulationRadius", math.huge)
+			sethiddenproperty(player, "MaxSimulationRadius", math.huge)
+		end
+	end)
+
+	-- Kích hoạt Tool đang cầm hoặc click chuột trái
+	pcall(function()
+		local char = player.Character
+		if char then
+			local tool = char:FindFirstChildOfClass("Tool")
+			if tool then
+				tool:Activate()
+			end
+		end
+		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+		task.defer(function()
+			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+		end)
+	end)
+end
+
+-- Vòng lặp chính chạy xuyên suốt mọi Wave
+RunService.Heartbeat:Connect(function()
+	if not cfg.AutoRaid then
+		if isHealingRetreat then
+			isHealingRetreat = false
+			if not cfg.SkyHide then
+				disableSkyHide(false)
+			end
+		end
+		return
+	end
+
+	pcall(function()
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then return end
+
+		-- 1. Kiểm tra Auto Sky Heal Retreat (< 20% HP)
+		if cfg.AutoSkyHealRetreat then
+			local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
+			if hpPercent < 20 and not isHealingRetreat then
+				isHealingRetreat = true
+				setStatus("Máu yếu (<20%) - Đang bay lên trời hồi máu...")
+				enableSkyHide(false)
+				return
+			elseif isHealingRetreat then
+				if hpPercent >= 75 then
+					isHealingRetreat = false
+					if not cfg.SkyHide then
+						disableSkyHide(false)
+					end
+					setStatus("Đã hồi máu! Quay lại đánh Raid...")
+				else
+					return
+				end
+			end
+		end
+
+		-- Nếu người dùng đang chủ động bật SkyHide thủ công thì giữ ở trên trời
+		if cfg.SkyHide then
+			return
+		end
+
+		-- 2. Quét quái của Wave hiện tại / Wave vừa spawn
+		local enemyModel, enemyRoot = findNearestAliveEnemy(root.Position)
+		if enemyModel and enemyRoot then
+			-- Xóa lực cũ nếu có để tránh bị giật
+			clearSkyForces(root)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+
+			-- Bay lơ lửng ngay phía trên đầu quái theo Hover Distance và nhìn thẳng xuống quái
+			local hoverPos = enemyRoot.Position + Vector3.new(0, cfg.HoverDistance, 0)
+			root.CFrame = CFrame.lookAt(hoverPos, enemyRoot.Position)
+
+			setStatus("Auto Raid: Đang đánh " .. enemyModel.Name)
+			performAttack()
+		else
+			-- Đang chuyển giao giữa các wave: giữ lơ lửng tại chỗ tránh rơi xuống hố/bẫy và chờ quái spawn
+			root.AssemblyLinearVelocity = Vector3.zero
+			setStatus("Auto Raid: Đang chờ Wave tiếp theo...")
+		end
+	end)
+end)
+
+-- ==========================================
+-- 5. HÀM DỊCH CHUYỂN ĐỊA ĐIỂM & BẬT CỔNG
+-- ==========================================
+local function teleportAndInteract(locationName)
+	local targetPos = RaidLocations[locationName]
+	if not targetPos then
+		setStatus("Trạng thái: Chờ chọn địa điểm")
+		return
+	end
+
+	setStatus("Đang dịch chuyển tới: " .. locationName)
+
+	task.spawn(function()
+		local character = player.Character or player.CharacterAdded:Wait()
+		local rootPart = character:WaitForChild("HumanoidRootPart", 5)
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+
+		if not rootPart then return end
+		if humanoid and humanoid.Sit then humanoid.Sit = false end
+
+		rootPart.AssemblyLinearVelocity = Vector3.zero
+		rootPart.AssemblyAngularVelocity = Vector3.zero
+		character:PivotTo(CFrame.new(targetPos + Vector3.new(0, 3, 0)))
+
+		task.wait(0.6)
+
+		pcall(function()
+			local hrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+			if not hrp then return end
+
+			local nearestPrompt = nil
+			local nearestDist = 45
+
+			for _, obj in ipairs(workspace:GetDescendants()) do
+				if obj:IsA("ProximityPrompt") and obj.Enabled then
+					local parent = obj.Parent
+					local pos = (parent and parent:IsA("BasePart") and parent.Position)
+						or (parent and parent:IsA("Attachment") and parent.WorldPosition)
+
+					if pos then
+						local dist = (pos - hrp.Position).Magnitude
+						if dist < nearestDist then
+							nearestDist = dist
+							nearestPrompt = obj
+						end
+					end
+				end
+			end
+
+			if nearestPrompt and fireproximityprompt then
+				fireproximityprompt(nearestPrompt)
+				setStatus("Đã vào cổng: " .. locationName)
+			else
+				setStatus("Đã tới: " .. locationName)
+			end
+		end)
+	end)
+end
+
+-- ==========================================
+-- 6. XÂY DỰNG GIAO DIỆN UI RIÊNG ĐẦY ĐỦ CHỨC NĂNG
+-- ==========================================
+local guiParent = (gethui and gethui()) or playerGui
+local oldGui = guiParent:FindFirstChild("OmniX_MasterUI")
+if oldGui then oldGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "OmniX_MasterUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = guiParent
+
+local FULL_SIZE = UDim2.new(0, 325, 0, 610)
+local MINI_SIZE = UDim2.new(0, 325, 0, 38)
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = cfg.Minimized and MINI_SIZE or FULL_SIZE
+mainFrame.Position = UDim2.new(0, cfg.PosX, 0, cfg.PosY)
+mainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+mainFrame.BorderSizePixel = 0
+mainFrame.ClipsDescendants = true
+mainFrame.Active = true
+mainFrame.Draggable = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(60, 66, 84)
+mainStroke.Thickness = 1.2
+mainStroke.Parent = mainFrame
+
+-- Thanh tiêu đề
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 38)
+topBar.BackgroundColor3 = Color3.fromRGB(29, 32, 41)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 10)
+topCorner.Parent = topBar
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -80, 1, 0)
+titleLabel.Position = UDim2.new(0, 12, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "🌐 Omni X - Auto Raids"
+titleLabel.TextColor3 = Color3.fromRGB(242, 245, 252)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 14
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = topBar
+
+-- Nút Thu Nhỏ (-)
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 28, 0, 26)
+minBtn.Position = UDim2.new(1, -66, 0.5, -13)
+minBtn.BackgroundColor3 = Color3.fromRGB(48, 53, 66)
+minBtn.Text = cfg.Minimized and "+" or "-"
+minBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 16
+minBtn.BorderSizePixel = 0
+minBtn.Parent = topBar
+Instance.new("UICorner", minBtn).CornerRadius = UDim.new(0, 6)
+
+-- Nút Đóng (X)
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 28, 0, 26)
+closeBtn.Position = UDim2.new(1, -34, 0.5, -13)
+closeBtn.BackgroundColor3 = Color3.fromRGB(205, 62, 62)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 13
+closeBtn.BorderSizePixel = 0
+closeBtn.Parent = topBar
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 6)
+
+-- Khung nội dung
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, -20, 1, -46)
+body.Position = UDim2.new(0, 10, 0, 42)
+body.BackgroundTransparency = 1
+body.Parent = mainFrame
+
+-- Trạng thái hoạt động
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, 0, 0, 20)
+statusLabel.Position = UDim2.new(0, 0, 0, 0)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Sẵn sàng - Config đã tự động tải"
+statusLabel.TextColor3 = Color3.fromRGB(130, 200, 255)
+statusLabel.Font = Enum.Font.GothamMedium
+statusLabel.TextSize = 11
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.TextTruncate = Enum.TextTruncate.AtEnd
+statusLabel.Parent = body
+statusTextObj = statusLabel
+
+-- Hàm tiện ích tạo nút Toggle
+local function createToggle(parent, posY, labelText, initialState, onToggle)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 30)
+	btn.Position = UDim2.new(0, 0, 0, posY)
+	btn.BackgroundColor3 = initialState and Color3.fromRGB(42, 155, 86) or Color3.fromRGB(42, 46, 58)
+	btn.Text = "  " .. labelText .. ": " .. (initialState and "ON" or "OFF")
+	btn.TextColor3 = Color3.fromRGB(245, 247, 252)
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 12
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.BorderSizePixel = 0
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+	local state = initialState
+	local function setState(newState, triggerCallback)
+		state = newState
+		btn.BackgroundColor3 = state and Color3.fromRGB(42, 155, 86) or Color3.fromRGB(42, 46, 58)
+		btn.Text = "  " .. labelText .. ": " .. (state and "ON" or "OFF")
+		if triggerCallback and onToggle then
+			onToggle(state)
+		end
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		setState(not state, true)
+	end)
+
+	return btn, setState
+end
+
+-- Hàm tiện ích tạo thanh điều chỉnh số (Slider - / + tiện dùng cả PC & Mobile)
+local function createStepper(parent, posY, labelText, minVal, maxVal, stepVal, initialVal, onChange)
+	local container = Instance.new("Frame")
+	container.Size = UDim2.new(1, 0, 0, 30)
+	container.Position = UDim2.new(0, 0, 0, posY)
+	container.BackgroundColor3 = Color3.fromRGB(32, 35, 45)
+	container.BorderSizePixel = 0
+	container.Parent = parent
+	Instance.new("UICorner", container).CornerRadius = UDim.new(0, 7)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -76, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText .. ": " .. tostring(initialVal)
+	lbl.TextColor3 = Color3.fromRGB(225, 230, 240)
+	lbl.Font = Enum.Font.GothamMedium
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = container
+
+	local val = initialVal
+
+	local minusBtn = Instance.new("TextButton")
+	minusBtn.Size = UDim2.new(0, 28, 0, 22)
+	minusBtn.Position = UDim2.new(1, -64, 0.5, -11)
+	minusBtn.BackgroundColor3 = Color3.fromRGB(52, 57, 72)
+	minusBtn.Text = "-"
+	minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	minusBtn.Font = Enum.Font.GothamBold
+	minusBtn.TextSize = 14
+	minusBtn.BorderSizePixel = 0
+	minusBtn.Parent = container
+	Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 5)
+
+	local plusBtn = Instance.new("TextButton")
+	plusBtn.Size = UDim2.new(0, 28, 0, 22)
+	plusBtn.Position = UDim2.new(1, -32, 0.5, -11)
+	plusBtn.BackgroundColor3 = Color3.fromRGB(52, 57, 72)
+	plusBtn.Text = "+"
+	plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	plusBtn.Font = Enum.Font.GothamBold
+	plusBtn.TextSize = 14
+	plusBtn.BorderSizePixel = 0
+	plusBtn.Parent = container
+	Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 5)
+
+	minusBtn.MouseButton1Click:Connect(function()
+		val = math.max(minVal, val - stepVal)
+		lbl.Text = labelText .. ": " .. tostring(val)
+		onChange(val)
+	end)
+
+	plusBtn.MouseButton1Click:Connect(function()
+		val = math.min(maxVal, val + stepVal)
+		lbl.Text = labelText .. ": " .. tostring(val)
+		onChange(val)
+	end)
+
+	return container
+end
+
+-- --- PHẦN 1: DROPDOWN CHỌN RAID / DUNGEON ---
+local dropdownBtn = Instance.new("TextButton")
+dropdownBtn.Size = UDim2.new(1, 0, 0, 32)
+dropdownBtn.Position = UDim2.new(0, 0, 0, 24)
+dropdownBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
+dropdownBtn.Text = "  " .. tostring(cfg.SelectedLocation) .. "  ▼"
+dropdownBtn.TextColor3 = Color3.fromRGB(245, 247, 255)
+dropdownBtn.Font = Enum.Font.GothamSemibold
+dropdownBtn.TextSize = 12
+dropdownBtn.TextXAlignment = Enum.TextXAlignment.Left
+dropdownBtn.TextTruncate = Enum.TextTruncate.AtEnd
+dropdownBtn.BorderSizePixel = 0
+dropdownBtn.Parent = body
+Instance.new("UICorner", dropdownBtn).CornerRadius = UDim.new(0, 7)
+
+local dropdownList = Instance.new("ScrollingFrame")
+dropdownList.Size = UDim2.new(1, 0, 0, 230)
+dropdownList.Position = UDim2.new(0, 0, 0, 60)
+dropdownList.BackgroundColor3 = Color3.fromRGB(26, 29, 38)
+dropdownList.BorderSizePixel = 0
+dropdownList.ScrollBarThickness = 4
+dropdownList.Visible = false
+dropdownList.ZIndex = 20
+dropdownList.Parent = body
+Instance.new("UICorner", dropdownList).CornerRadius = UDim.new(0, 7)
+
+local listLayout = Instance.new("UIListLayout")
+listLayout.Padding = UDim.new(0, 2)
+listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+listLayout.Parent = dropdownList
+
+-- Nút TP Ngay
+local tpNowBtn = Instance.new("TextButton")
+tpNowBtn.Size = UDim2.new(1, 0, 0, 30)
+tpNowBtn.Position = UDim2.new(0, 0, 0, 62)
+tpNowBtn.BackgroundColor3 = Color3.fromRGB(44, 130, 215)
+tpNowBtn.Text = "Dịch chuyển tới địa điểm đã chọn"
+tpNowBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+tpNowBtn.Font = Enum.Font.GothamBold
+tpNowBtn.TextSize = 12
+tpNowBtn.BorderSizePixel = 0
+tpNowBtn.Parent = body
+Instance.new("UICorner", tpNowBtn).CornerRadius = UDim.new(0, 7)
+
+-- Toggle Auto TP khi vào lại
+local autoTPBtn = createToggle(body, 98, "Auto TP khi vào lại game", cfg.AutoTPOnRejoin, function(state)
+	cfg.AutoTPOnRejoin = state
+	saveConfig()
+end)
+
+-- --- PHẦN 2: CÁC CHỨC NĂNG AUTO RAID & SKY HIDE ---
+local autoRaidBtn, setAutoRaidUI = createToggle(body, 136, "Auto Raid (Tự đánh mọi Wave)", cfg.AutoRaid, function(state)
+	cfg.AutoRaid = state
+	_G.OmniX_AutoRaidState = state
+	saveConfig()
+	if not state then
+		setStatus("Auto Raid: Đã tắt")
+	end
+end)
+
+local hoverStepper = createStepper(body, 174, "Raid Hover Distance (Studs)", 2, 50, 1, cfg.HoverDistance, function(newVal)
+	cfg.HoverDistance = newVal
+	saveConfig()
+end)
+
+local skyHideBtn, setSkyHideUI = createToggle(body, 212, "Hide High in Sky (AFK Safe)", cfg.SkyHide, function(state)
+	if state then
+		enableSkyHide(true)
+		setStatus("Sky Hide: Đang ẩn trên trời (" .. cfg.SkyHeight .. " studs)")
+	else
+		disableSkyHide(true)
+		setStatus("Sky Hide: Đã hạ xuống")
+	end
+end)
+
+local skyHeightStepper = createStepper(body, 250, "Sky Hide Height (Studs)", 200, 5000, 100, cfg.SkyHeight, function(newVal)
+	cfg.SkyHeight = newVal
+	saveConfig()
+end)
+
+local autoHealBtn = createToggle(body, 288, "Auto Sky Heal Retreat (< 20% HP)", cfg.AutoSkyHealRetreat, function(state)
+	cfg.AutoSkyHealRetreat = state
+	saveConfig()
+end)
+
+-- Hàm tìm xem Alien đang lưu thuộc nhóm nào để hiển thị đúng lên Dropdown lúc mới vào game
+local function getSavedLabelForGroup(groupList, groupTitle)
+	for _, name in ipairs(groupList) do
+		if name == cfg.SelectedAlien and name ~= "None" then
+			return groupTitle .. ": " .. name
+		end
+	end
+	return groupTitle .. ": None"
+end
+
+-- 1. Toggle chung điều khiển cả 3 Dropdown
+local autoTransformBtn = createToggle(body, 326, "Auto Biến Hình (3 Dropdown)", cfg.AutoTransform, function(state)
+	cfg.AutoTransform = state
+	saveConfig()
+	if state and cfg.SelectedAlien ~= "None" then
+		transformToAlien(cfg.SelectedAlien)
+	end
+end)
+
+-- Hàm tạo nhanh 1 Dropdown Alien có đồng bộ 3 nhóm
+local allAlienDropdownButtons = {}
+local allAlienDropdownLists = {}
+
+local function createAlienDropdown(posY, groupTitle, itemsList)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 32)
+	btn.Position = UDim2.new(0, 0, 0, posY)
+	btn.BackgroundColor3 = Color3.fromRGB(36, 40, 52)
+	btn.Text = "  " .. getSavedLabelForGroup(itemsList, groupTitle) .. "  ▼"
+	btn.TextColor3 = Color3.fromRGB(245, 247, 255)
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 12
+	btn.TextXAlignment = Enum.TextXAlignment.Left
+	btn.BorderSizePixel = 0
+	btn.Parent = body
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 7)
+
+	local list = Instance.new("ScrollingFrame")
+	list.Size = UDim2.new(1, 0, 0, 160)
+	list.Position = UDim2.new(0, 0, 0, posY + 36)
+	list.BackgroundColor3 = Color3.fromRGB(26, 29, 38)
+	list.BorderSizePixel = 0
+	list.ScrollBarThickness = 4
+	list.Visible = false
+	list.ZIndex = 30
+	list.Parent = body
+	Instance.new("UICorner", list).CornerRadius = UDim.new(0, 7)
+
+	local layout = Instance.new("UIListLayout")
+	layout.Padding = UDim.new(0, 2)
+	layout.SortOrder = Enum.SortOrder.LayoutOrder
+	layout.Parent = list
+
+	for i, alienName in ipairs(itemsList) do
+		local opt = Instance.new("TextButton")
+		opt.Size = UDim2.new(1, -6, 0, 26)
+		opt.BackgroundColor3 = Color3.fromRGB(38, 42, 54)
+		opt.Text = "  " .. alienName
+		opt.TextColor3 = Color3.fromRGB(230, 235, 245)
+		opt.Font = Enum.Font.Gotham
+		opt.TextSize = 11
+		opt.TextXAlignment = Enum.TextXAlignment.Left
+		opt.BorderSizePixel = 0
+		opt.ZIndex = 31
+		opt.LayoutOrder = i
+		opt.Parent = list
+		Instance.new("UICorner", opt).CornerRadius = UDim.new(0, 5)
+
+		opt.MouseButton1Click:Connect(function()
+			cfg.SelectedAlien = alienName
+			saveConfig()
+			list.Visible = false
+
+			-- Cập nhật chữ trên cả 3 Dropdown (chỉ hiện tên ở Dropdown vừa chọn)
+			for title, b in pairs(allAlienDropdownButtons) do
+				if title == groupTitle then
+					b.Text = "  " .. title .. ": " .. alienName .. "  ▼"
+				else
+					b.Text = "  " .. title .. ": None  ▼"
+				end
+			end
+
+			if alienName ~= "None" then
+				transformToAlien(alienName)
+			end
+		end)
+	end
+
+	list.CanvasSize = UDim2.new(0, 0, 0, #itemsList * 28)
+	allAlienDropdownButtons[groupTitle] = btn
+	allAlienDropdownLists[groupTitle] = list
+
+	btn.MouseButton1Click:Connect(function()
+		local nextState = not list.Visible
+		for _, otherList in pairs(allAlienDropdownLists) do
+			otherList.Visible = false
+		end
+		list.Visible = nextState
+	end)
+
+	return btn
+end
+
+-- 2. Tạo 3 Dropdown
+local dropOS = createAlienDropdown(364, "Classic (OS)", AlienGroups.ClassicOS)
+local dropAF = createAlienDropdown(402, "AF / UA", AlienGroups.AF_UA)
+local dropUlt = createAlienDropdown(440, "Ultimatrix & Special", AlienGroups.Ultimate_Special)
+
+-- 3. Nút Untransform
+local untransformBtn = Instance.new("TextButton")
+untransformBtn.Size = UDim2.new(1, 0, 0, 30)
+untransformBtn.Position = UDim2.new(0, 0, 0, 478)
+untransformBtn.BackgroundColor3 = Color3.fromRGB(185, 65, 65)
+untransformBtn.Text = "Untransform (Trở lại người)"
+untransformBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+untransformBtn.Font = Enum.Font.GothamBold
+untransformBtn.TextSize = 12
+untransformBtn.BorderSizePixel = 0
+untransformBtn.Parent = body
+Instance.new("UICorner", untransformBtn).CornerRadius = UDim.new(0, 7)
+
+untransformBtn.MouseButton1Click:Connect(function()
+	untransformCharacter()
+end)
+
+-- Quản lý ẩn/hiện khi mở Dropdown
+local controlsToHide = {
+	tpNowBtn, autoTPBtn, autoRaidBtn, hoverStepper,
+	skyHideBtn, skyHeightStepper, autoHealBtn,
+	autoTransformBtn, dropOS, dropAF, dropUlt, untransformBtn
+}
+
+local function toggleDropdown(forceState)
+	if forceState ~= nil then
+		isDropdownOpen = forceState
+	else
+		isDropdownOpen = not isDropdownOpen
+	end
+
+	dropdownList.Visible = isDropdownOpen
+	for _, ctrl in ipairs(controlsToHide) do
+		ctrl.Visible = not isDropdownOpen
+	end
+	dropdownBtn.Text = "  " .. tostring(cfg.SelectedLocation) .. (isDropdownOpen and "  ▲" or "  ▼")
+end
+
+for i, locName in ipairs(DropdownValues) do
+	local itemBtn = Instance.new("TextButton")
+	itemBtn.Size = UDim2.new(1, -6, 0, 26)
+	itemBtn.BackgroundColor3 = Color3.fromRGB(38, 42, 54)
+	itemBtn.Text = "  " .. locName
+	itemBtn.TextColor3 = Color3.fromRGB(230, 235, 245)
+	itemBtn.Font = Enum.Font.Gotham
+	itemBtn.TextSize = 11
+	itemBtn.TextXAlignment = Enum.TextXAlignment.Left
+	itemBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	itemBtn.BorderSizePixel = 0
+	itemBtn.ZIndex = 21
+	itemBtn.LayoutOrder = i
+	itemBtn.Parent = dropdownList
+	Instance.new("UICorner", itemBtn).CornerRadius = UDim.new(0, 5)
+
+	itemBtn.MouseButton1Click:Connect(function()
+		cfg.SelectedLocation = locName
+		saveConfig()
+		toggleDropdown(false)
+		teleportAndInteract(locName)
+	end)
+end
+
+dropdownList.CanvasSize = UDim2.new(0, 0, 0, #DropdownValues * 28)
+
+dropdownBtn.MouseButton1Click:Connect(function()
+	toggleDropdown()
+end)
+
+tpNowBtn.MouseButton1Click:Connect(function()
+	teleportAndInteract(cfg.SelectedLocation)
+end)
+
+-- Nút Thu Nhỏ (-)
+minBtn.MouseButton1Click:Connect(function()
+	cfg.Minimized = not cfg.Minimized
+	saveConfig()
+
+	if cfg.Minimized then
+		toggleDropdown(false)
+		minBtn.Text = "+"
+		TweenService:Create(mainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {Size = MINI_SIZE}):Play()
+	else
+		minBtn.Text = "-"
+		TweenService:Create(mainFrame, TweenInfo.new(0.2, Enum.EasingStyle.Quad), {Size = FULL_SIZE}):Play()
+	end
+end)
+
+-- Nút Đóng (X)
+closeBtn.MouseButton1Click:Connect(function()
+	saveConfig()
+	screenGui:Destroy()
+end)
+
+-- Tự động lưu vị trí khi kéo thả UI
+mainFrame:GetPropertyChangedSignal("Position"):Connect(function()
+	cfg.PosX = mainFrame.Position.X.Offset
+	cfg.PosY = mainFrame.Position.Y.Offset
+	saveConfig()
+end)
+
+-- ==========================================
+-- 7. TỰ KHÔI PHỤC CONFIG KHI VÀO LẠI GAME / HỒI SINH
+-- ==========================================
+task.spawn(function()
+	task.wait(1.5)
+
+	-- Khôi phục Auto TP nếu có bật
+	if cfg.AutoTPOnRejoin and cfg.SelectedLocation ~= "None" then
+		teleportAndInteract(cfg.SelectedLocation)
+	end
+
+	-- Khôi phục Auto Raid nếu đang bật từ trước (hoặc đang ở PlaceId Raid)
+	if cfg.AutoRaid or _G.OmniX_AutoRaidState == true then
+		cfg.AutoRaid = true
+		setAutoRaidUI(true, false)
+	end
+
+	-- Khôi phục Hide High in Sky nếu đang bật
+	if cfg.SkyHide or _G.OmniX_SkyHideState == true then
+		(player.Character or player.CharacterAdded:Wait()):WaitForChild("HumanoidRootPart", 15)
+		task.wait(0.8)
+		setSkyHideUI(true, true)
+	end
+end)
+
+-- Nếu nhân vật chết và hồi sinh trong lúc đang bật SkyHide thì tự bay lên lại
+player.CharacterAdded:Connect(function(newChar)
+	newChar:WaitForChild("HumanoidRootPart", 10)
+	task.wait(0.5)
+	if cfg.SkyHide then
+		baseGroundCFrame = nil
+		enableSkyHide(false)
+	end
+end)
