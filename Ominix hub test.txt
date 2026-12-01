@@ -572,6 +572,89 @@ task.spawn(function()
 	end
 end)
 
+local function isTargetAlive(model, myPos)
+	if not model or not model:IsA("Model") then return false, nil, math.huge end
+	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
+
+	local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChild("Cristal")
+		or model:FindFirstChild("Head")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart")
+
+	if hum and hum:IsA("Humanoid") and hum.Health > 0 and root and root.Parent then
+		local dist = (root.Position - myPos).Magnitude
+		return true, root, dist
+	end
+	return false, nil, math.huge
+end
+
+local function findRitualPillar(myPos)
+	local nearestPillar = nil
+	local nearestRoot = nil
+	local shortestDist = math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if obj.Name == "Ritual Focus" then
+			for _, child in ipairs(obj:GetChildren()) do
+				if child:IsA("Model") and (child.Name == "Character" or child:FindFirstChild("Cristal")) then
+					local ok, root, dist = isTargetAlive(child, myPos)
+					if ok and dist < shortestDist then
+						shortestDist = dist
+						nearestPillar = child
+						nearestRoot = root
+					end
+				end
+			end
+		end
+	end
+
+	return nearestPillar, nearestRoot
+end
+
+local function findNearestAliveEnemy(myPos)
+	local pillarModel, pillarRoot = findRitualPillar(myPos)
+	if pillarModel and pillarRoot then
+		return pillarModel, pillarRoot, true
+	end
+
+	local nearestModel = nil
+	local nearestRoot = nil
+	local shortestDist = math.huge
+
+	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
+	if npcFolder then
+		for _, obj in ipairs(npcFolder:GetChildren()) do
+			local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
+			local ok, root, dist = isTargetAlive(model, myPos)
+			if ok and dist < shortestDist then
+				shortestDist = dist
+				nearestModel = model
+				nearestRoot = root
+			end
+		end
+	end
+
+	if not nearestModel then
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
+				local model = obj.Parent
+				if not (model.Parent and model.Parent.Name == "Ritual Focus") then
+					local ok, root, dist = isTargetAlive(model, myPos)
+					if ok and dist < shortestDist then
+						shortestDist = dist
+						nearestModel = model
+						nearestRoot = root
+					end
+				end
+			end
+		end
+	end
+
+	return nearestModel, nearestRoot, false
+end
+
 RunService.Heartbeat:Connect(function()
 	if not cfg.AutoRaid then
 		if isHealingRetreat then
@@ -616,7 +699,7 @@ RunService.Heartbeat:Connect(function()
 			return
 		end
 
-		local enemyModel, enemyRoot = findNearestAliveEnemy(root.Position)
+		local enemyModel, enemyRoot, isPillar = findNearestAliveEnemy(root.Position)
 		if enemyModel and enemyRoot then
 			clearSkyForces(root)
 			root.AssemblyLinearVelocity = Vector3.zero
@@ -625,7 +708,11 @@ RunService.Heartbeat:Connect(function()
 			local hoverPos = enemyRoot.Position + Vector3.new(0, cfg.HoverDistance, 0)
 			root.CFrame = CFrame.lookAt(hoverPos, enemyRoot.Position)
 
-			setStatus("Auto Raid: Đang đánh " .. enemyModel.Name)
+			if isPillar then
+				setStatus("Auto Raid: Đang phá trụ Ritual Focus...")
+			else
+				setStatus("Auto Raid: Đang đánh " .. enemyModel.Name)
+			end
 			performAttack()
 		else
 			root.AssemblyLinearVelocity = Vector3.zero
