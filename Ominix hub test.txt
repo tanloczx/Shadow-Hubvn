@@ -470,6 +470,41 @@ local function teleportAndInteract(locationName)
 	end)
 end
 
+local function isCurrentlyTransformed(char, targetAlien)
+	if not char or not targetAlien then return false end
+	local targetLower = tostring(targetAlien):lower()
+
+	for _, attrVal in pairs(char:GetAttributes()) do
+		if type(attrVal) == "string" and attrVal:lower() == targetLower then
+			return true
+		end
+	end
+
+	for _, attrVal in pairs(player:GetAttributes()) do
+		if type(attrVal) == "string" and attrVal:lower() == targetLower then
+			return true
+		end
+	end
+
+	for _, obj in ipairs(char:GetChildren()) do
+		local n = obj.Name:lower()
+		if n == targetLower or n:find(targetLower, 1, true) then
+			return true
+		end
+		if obj:IsA("StringValue") and tostring(obj.Value):lower() == targetLower then
+			return true
+		end
+	end
+
+	for _, obj in ipairs(player:GetChildren()) do
+		if obj:IsA("StringValue") and tostring(obj.Value):lower() == targetLower then
+			return true
+		end
+	end
+
+	return false
+end
+
 local function onCharacterSpawned(char)
 	lastAppliedAlien = nil
 	isHealingRetreat = false
@@ -479,15 +514,15 @@ local function onCharacterSpawned(char)
 		if not hum or not root then return end
 
 		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
-			task.wait(1.5)
-			for _ = 1, 4 do
+			task.wait(1.2)
+			for _ = 1, 5 do
 				if not cfg.AutoTransform or not cfg.SelectedAlien or cfg.SelectedAlien == "None" then break end
-				if char.Parent and hum.Health > 0 then
+				if char.Parent and hum.Health > 0 and not isCurrentlyTransformed(char, cfg.SelectedAlien) then
 					lastTransformAttempt = 0
 					doTransform(cfg.SelectedAlien)
 					lastAppliedAlien = cfg.SelectedAlien
 				end
-				task.wait(1.2)
+				task.wait(1)
 			end
 		end
 
@@ -504,35 +539,30 @@ if player.Character then
 end
 
 task.spawn(function()
-	task.wait(2)
+	task.wait(1.5)
 	if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
-		for _ = 1, 4 do
+		for _ = 1, 5 do
 			if not cfg.AutoTransform or not cfg.SelectedAlien or cfg.SelectedAlien == "None" then break end
 			local char = player.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if char and hum and hum.Health > 0 then
+			if char and hum and hum.Health > 0 and not isCurrentlyTransformed(char, cfg.SelectedAlien) then
 				lastTransformAttempt = 0
 				doTransform(cfg.SelectedAlien)
 				lastAppliedAlien = cfg.SelectedAlien
 			end
-			task.wait(1.2)
+			task.wait(1)
 		end
 	end
 end)
 
 task.spawn(function()
-	while task.wait(0.8) do
+	while task.wait(0.7) do
 		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
 			pcall(function()
 				local char = player.Character
 				local hum = char and char:FindFirstChildOfClass("Humanoid")
 				if char and hum and hum.Health > 0 then
-					local attrAlien = char:GetAttribute("Alien") or char:GetAttribute("CurrentAlien") or player:GetAttribute("Alien")
-					if attrAlien then
-						if tostring(attrAlien):lower() ~= tostring(cfg.SelectedAlien):lower() then
-							doTransform(cfg.SelectedAlien)
-						end
-					elseif lastAppliedAlien ~= cfg.SelectedAlien then
+					if not isCurrentlyTransformed(char, cfg.SelectedAlien) then
 						doTransform(cfg.SelectedAlien)
 						lastAppliedAlien = cfg.SelectedAlien
 					end
