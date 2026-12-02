@@ -530,7 +530,7 @@ local function handleSkyHealRetreat(root, hum)
 	local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
 	if hpPercent < 30 and not healRetreatLocked then
 		setHealRetreatLock(true)
-		skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
+		skyAnchorPos = root.Position + Vector3.new(0, 310, 0)
 		lastRetreatTransform = tick()
 		setStatus("Máu <30% - Bay cao, đổi Waterhazard & dùng Skill C...")
 		enableHighSkyHeal(root)
@@ -538,7 +538,7 @@ local function handleSkyHealRetreat(root, hum)
 		triggerSkillC()
 		return true
 	elseif healRetreatLocked then
-		if hpPercent >= 98 then
+		if hpPercent >= 90 then
 			setHealRetreatLock(false)
 			skyAnchorPos = nil
 			if not cfg.SkyHide then
