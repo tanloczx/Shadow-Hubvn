@@ -302,9 +302,13 @@ local RaidLocations = {
 	["Lv 3500 - Malware (Raid)"] = Vector3.new(89440, 129, -75254),
 	["Lv 5000 - Vilgax AF / The revenge (Raid)"] = Vector3.new(-6258, 121, 2195),
 	["Lv 5500 - Turnaround / Albedo (Dungeon)"] = Vector3.new(18265, 4139, 9042),
+	["Lv 15000 - Last Command (Raid)"] = Vector3.new(2368.96802, -835.039307, 259.976166),
 	["Lv 16000 - United / Aggregor (Dungeon)"] = Vector3.new(-4270, 8, 2508),
 	["Lv 17000 - Zombie Girls (Raid)"] = Vector3.new(605, 131, -1841),
+	["Lv 19000 - Sugilite Rampage (Dungeon)"] = Vector3.new(32027.75, 1960.00549, 25021.7676),
 	["Lv 20000 - Déjà Vu (Raid)"] = Vector3.new(-4038, 37, 2214),
+	["Lv 21000 - Z'Skayr's Cursed Catstle (Dungeon)"] = Vector3.new(25053, 25174.4004, -1147.19995),
+	["Lv 25000 - Heroes United (Raid)"] = Vector3.new(-97650.9062, 715.242065, -4979.09863),
 }
 
 local DropdownValues = {
@@ -326,9 +330,13 @@ local DropdownValues = {
 	"Lv 3500 - Malware (Raid)",
 	"Lv 5000 - Vilgax AF / The revenge (Raid)",
 	"Lv 5500 - Turnaround / Albedo (Dungeon)",
+	"Lv 15000 - Last Command (Raid)",
 	"Lv 16000 - United / Aggregor (Dungeon)",
 	"Lv 17000 - Zombie Girls (Raid)",
+	"Lv 19000 - Sugilite Rampage (Dungeon)",
 	"Lv 20000 - Déjà Vu (Raid)",
+	"Lv 21000 - Z'Skayr's Cursed Catstle (Dungeon)",
+	"Lv 25000 - Heroes United (Raid)",
 }
 
 local statusTextObj = nil
@@ -572,6 +580,87 @@ task.spawn(function()
 	end
 end)
 
+local lastRetreatTransform = 0
+local lastRetreatSkillC = 0
+local lastRestoreTransform = 0
+
+local function forceTransformAlien(alienName)
+	if not alienName or alienName == "None" or alienName == "Human" then return end
+	if type(doTransform) == "function" then
+		lastTransformAttempt = 0
+		doTransform(alienName)
+	end
+end
+
+local function triggerSkillC()
+	local now = tick()
+	if now - lastRetreatSkillC < 1.1 then return end
+	lastRetreatSkillC = now
+
+	pcall(function()
+		local char = player.Character
+		if char then
+			for _, tool in ipairs(char:GetChildren()) do
+				if tool:IsA("Tool") then
+					local rem = tool:FindFirstChildOfClass("RemoteEvent")
+					if rem then
+						pcall(function() rem:FireServer("C") end)
+						pcall(function() rem:FireServer("c") end)
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		local rep = game:GetService("ReplicatedStorage")
+		for _, obj in ipairs(rep:GetDescendants()) do
+			if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then
+				local n = obj.Name:lower()
+				if n:find("skill") or n:find("ability") or n:find("move") or n:find("cast") then
+					if obj:IsA("RemoteEvent") then
+						pcall(function() obj:FireServer("C") end)
+						pcall(function() obj:FireServer("c") end)
+						pcall(function() obj:FireServer({Key = "C"}) end)
+						pcall(function() obj:FireServer({Skill = "C"}) end)
+					elseif obj:IsA("RemoteFunction") then
+						task.spawn(function()
+							pcall(function() obj:InvokeServer("C") end)
+							pcall(function() obj:InvokeServer("c") end)
+						end)
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+		task.delay(0.08, function()
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+			end)
+		end)
+	end)
+end
+
+local function enableHighSkyHeal(root)
+	if not root then return end
+	if not skyAnchorPos then
+		skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
+	end
+	clearSkyForces(root)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = CFrame.new(skyAnchorPos)
+
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+	skyBodyVel = bv
+end
+
 local function isTargetAlive(model, myPos)
 	if not model or not model:IsA("Model") then return false, nil, math.huge end
 	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
@@ -659,8 +748,9 @@ RunService.Heartbeat:Connect(function()
 	if not cfg.AutoRaid then
 		if isHealingRetreat then
 			isHealingRetreat = false
+			skyAnchorPos = nil
 			if not cfg.SkyHide then
-				disableSkyHide(false)
+				disableSkyHide(true)
 			end
 		end
 		return
@@ -674,19 +764,34 @@ RunService.Heartbeat:Connect(function()
 
 		if cfg.AutoSkyHealRetreat then
 			local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
-			if hpPercent < 20 and not isHealingRetreat then
+			if hpPercent < 30 and not isHealingRetreat then
 				isHealingRetreat = true
-				setStatus("Máu yếu (<20%) - Đang bay lên trời hồi máu...")
-				enableSkyHide(false)
+				skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
+				lastRetreatTransform = 0
+				setStatus("Máu <30% - Bay cao, đổi Waterhazard & dùng Skill C...")
+				enableHighSkyHeal(root)
+				forceTransformAlien("waterhazard")
+				triggerSkillC()
 				return
 			elseif isHealingRetreat then
-				if hpPercent >= 75 then
+				if hpPercent >= 98 then
 					isHealingRetreat = false
+					skyAnchorPos = nil
 					if not cfg.SkyHide then
-						disableSkyHide(false)
+						disableSkyHide(true)
 					end
-					setStatus("Đã hồi máu! Quay lại đánh Raid...")
+					if cfg.SelectedAlien and cfg.SelectedAlien ~= "None" and tostring(cfg.SelectedAlien):lower() ~= "waterhazard" then
+						forceTransformAlien(cfg.SelectedAlien)
+					end
+					setStatus("Máu đã full! Đổi lại Alien & quay lại đánh...")
 				else
+					enableHighSkyHeal(root)
+					if tick() - lastRetreatTransform >= 2.2 then
+						lastRetreatTransform = tick()
+						forceTransformAlien("waterhazard")
+					end
+					triggerSkillC()
+					setStatus(string.format("Đang hồi máu (%.0f%%) bằng Waterhazard Skill C...", hpPercent))
 					return
 				end
 			end
@@ -697,6 +802,17 @@ RunService.Heartbeat:Connect(function()
 				enableSkyHide(false)
 			end
 			return
+		end
+
+		if cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" then
+			if tick() - lastRestoreTransform >= 2.5 then
+				lastRestoreTransform = tick()
+				if type(isCurrentlyTransformed) == "function" then
+					if not isCurrentlyTransformed(char, cfg.SelectedAlien) then
+						forceTransformAlien(cfg.SelectedAlien)
+					end
+				end
+			end
 		end
 
 		local enemyModel, enemyRoot, isPillar = findNearestAliveEnemy(root.Position)
