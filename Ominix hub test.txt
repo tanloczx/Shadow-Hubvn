@@ -327,6 +327,172 @@ local function triggerSkillC()
 	end)
 end
 
+local healRetreatLocked = false
+local isHealingRetreat = false
+local skyAnchorPos = nil
+local skyBodyVel = nil
+local lastRetreatTransform = 0
+local lastRetreatSkillC = 0
+local lastTransformAttempt = 0
+local lastWaterhazardAttempt = 0
+local lastAutoTransformLoop = 0
+
+local function setHealRetreatLock(state)
+	healRetreatLocked = state and true or false
+	isHealingRetreat = state and true or false
+end
+
+local function getActiveTransformTarget()
+	if cfg and cfg.AutoSkyHealRetreat and healRetreatLocked then
+		return "waterhazard"
+	end
+	if cfg and cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" and cfg.SelectedAlien ~= "Human" then
+		return cfg.SelectedAlien
+	end
+	return nil
+end
+
+local function executeTransformRaw(alienName)
+	if not alienName or alienName == "None" or alienName == "Human" then return end
+
+	if type(resolveTransformFn) == "function" then
+		local fn = resolveTransformFn()
+		if fn then
+			pcall(fn, alienName)
+		end
+	end
+
+	pcall(function()
+		local misc = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Misc")
+		if misc and misc:IsA("ModuleScript") then
+			local m = require(misc)
+			if m and m.ClassUtilites and m.ClassUtilites.Ominitrix then
+				for k, v in pairs(m.ClassUtilites.Ominitrix) do
+					if type(v) == "function" and tostring(k):lower():find("trans") then
+						pcall(v, player, alienName)
+						pcall(v, alienName)
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local rfFolder = ReplicatedStorage:FindFirstChild("RemoteFunctions")
+		local candidates = {
+			remotesFolder and remotesFolder:FindFirstChild("Transform"),
+			remotesFolder and remotesFolder:FindFirstChild("Omnitrix"),
+			remotesFolder and remotesFolder:FindFirstChild("Character") and remotesFolder.Character:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Omnitrix"),
+		}
+		for _, rem in ipairs(candidates) do
+			if rem then
+				if rem:IsA("RemoteEvent") then
+					pcall(function() rem:FireServer(alienName) end)
+					pcall(function() rem:FireServer(alienName:lower()) end)
+					pcall(function() rem:FireServer({Alien = alienName}) end)
+				elseif rem:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() rem:InvokeServer(alienName) end)
+						pcall(function() rem:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+			local n = obj.Name:lower()
+			if (n:find("transform") or n:find("omnitrix") or n:find("alien") or n:find("morph")) and not n:find("untransform") then
+				if obj:IsA("RemoteEvent") then
+					pcall(function() obj:FireServer(alienName) end)
+					pcall(function() obj:FireServer(alienName:lower()) end)
+					pcall(function() obj:FireServer({Alien = alienName}) end)
+				elseif obj:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() obj:InvokeServer(alienName) end)
+						pcall(function() obj:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+end
+
+local function doTransform(alienName)
+	if healRetreatLocked and tostring(alienName):lower() ~= "waterhazard" then
+		return
+	end
+	if not alienName or alienName == "None" or alienName == "Human" then return end
+	if tick() - lastTransformAttempt < 1.2 then return end
+	lastTransformAttempt = tick()
+	executeTransformRaw(alienName)
+end
+
+local function forceTransformWaterhazard()
+	if tick() - lastWaterhazardAttempt < 1.2 then return end
+	lastWaterhazardAttempt = tick()
+	executeTransformRaw("waterhazard")
+end
+
+local function triggerAlienTransform(alienName)
+	if tostring(alienName):lower() == "waterhazard" and healRetreatLocked then
+		forceTransformWaterhazard()
+		return
+	end
+	if healRetreatLocked then
+		return
+	end
+	doTransform(alienName)
+end
+
+local function runAutoTransformTick()
+	if healRetreatLocked then return end
+	if not cfg or not cfg.AutoTransform then return end
+	if tick() - lastAutoTransformLoop < 2.5 then return end
+	lastAutoTransformLoop = tick()
+
+	local target = getActiveTransformTarget()
+	if not target or tostring(target):lower() == "waterhazard" then return end
+
+	local char = player.Character
+	if char and type(isCurrentlyTransformed) == "function" then
+		if isCurrentlyTransformed(char, target) then
+			return
+		end
+	end
+	doTransform(target)
+end
+
+local function triggerSkillC()
+	local now = tick()
+	if now - lastRetreatSkillC < 1.1 then return end
+	lastRetreatSkillC = now
+
+	pcall(function()
+		local char = player.Character
+		if char then
+			for _, tool in ipairs(char:GetChildren()) do
+				if tool:IsA("Tool") then
+					tool:Activate()
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+		task.delay(0.08, function()
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+			end)
+		end)
+	end)
+end
+
 local function enableHighSkyHeal(root)
 	if not root then return end
 	if not skyAnchorPos then
@@ -346,8 +512,8 @@ end
 
 local function handleSkyHealRetreat(root, hum)
 	if not cfg.AutoSkyHealRetreat then
-		if isHealingRetreat then
-			isHealingRetreat = false
+		if healRetreatLocked or isHealingRetreat then
+			setHealRetreatLock(false)
 			skyAnchorPos = nil
 			if not cfg.SkyHide then
 				disableSkyHide(true)
@@ -362,19 +528,18 @@ local function handleSkyHealRetreat(root, hum)
 	end
 
 	local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
-	if hpPercent < 30 and not isHealingRetreat then
-		isHealingRetreat = true
+	if hpPercent < 30 and not healRetreatLocked then
+		setHealRetreatLock(true)
 		skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
-		lastRetreatTransform = 0
+		lastRetreatTransform = tick()
 		setStatus("Máu <30% - Bay cao, đổi Waterhazard & dùng Skill C...")
 		enableHighSkyHeal(root)
-		lastTransformAttempt = 0
-		doTransform("waterhazard")
+		forceTransformWaterhazard()
 		triggerSkillC()
 		return true
-	elseif isHealingRetreat then
+	elseif healRetreatLocked then
 		if hpPercent >= 98 then
-			isHealingRetreat = false
+			setHealRetreatLock(false)
 			skyAnchorPos = nil
 			if not cfg.SkyHide then
 				disableSkyHide(true)
@@ -388,10 +553,9 @@ local function handleSkyHealRetreat(root, hum)
 			return false
 		else
 			enableHighSkyHeal(root)
-			if tick() - lastRetreatTransform >= 2.5 then
+			if tick() - lastRetreatTransform >= 4 then
 				lastRetreatTransform = tick()
-				lastTransformAttempt = 0
-				doTransform("waterhazard")
+				forceTransformWaterhazard()
 			end
 			triggerSkillC()
 			setStatus(string.format("Đang hồi máu (%.0f%%) bằng Waterhazard Skill C...", hpPercent))
@@ -464,9 +628,25 @@ local function setStatus(text)
 	end
 end
 
+local priorityEnemyNames = {
+	"diamond",
+}
+
+local function isPriorityEnemyName(name)
+	if not name or name == "" then return false end
+	local nl = tostring(name):lower()
+	for _, target in ipairs(priorityEnemyNames) do
+		local tl = tostring(target):lower()
+		if tl ~= "" and (nl == tl or nl:find(tl, 1, true) ~= nil) then
+			return true
+		end
+	end
+	return false
+end
+
 local function isValidEnemyModel(model, myPos)
-	if not model or not model:IsA("Model") then return false, nil, nil end
-	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, nil end
+	if not model or not model:IsA("Model") then return false, nil, math.huge end
+	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
 
 	local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
 	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
@@ -479,38 +659,54 @@ local function isValidEnemyModel(model, myPos)
 end
 
 local function findNearestAliveEnemy(myPos)
+	local bestPriorityModel = nil
+	local bestPriorityRoot = nil
+	local shortestPriorityDist = math.huge
+
 	local nearestModel = nil
 	local nearestRoot = nil
 	local shortestDist = math.huge
+
+	local function checkCandidate(model)
+		local ok, root, dist = isValidEnemyModel(model, myPos)
+		if not ok or not root then return end
+
+		if isPriorityEnemyName(model.Name) then
+			if dist < shortestPriorityDist then
+				shortestPriorityDist = dist
+				bestPriorityModel = model
+				bestPriorityRoot = root
+			end
+		end
+
+		if dist < shortestDist then
+			shortestDist = dist
+			nearestModel = model
+			nearestRoot = root
+		end
+	end
 
 	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
 	if npcFolder then
 		for _, obj in ipairs(npcFolder:GetChildren()) do
 			local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
-			local ok, root, dist = isValidEnemyModel(model, myPos)
-			if ok and dist < shortestDist then
-				shortestDist = dist
-				nearestModel = model
-				nearestRoot = root
-			end
+			checkCandidate(model)
 		end
 	end
 
-	if not nearestModel then
+	if not bestPriorityModel and not nearestModel then
 		for _, obj in ipairs(workspace:GetDescendants()) do
 			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
-				local model = obj.Parent
-				local ok, root, dist = isValidEnemyModel(model, myPos)
-				if ok and dist < shortestDist then
-					shortestDist = dist
-					nearestModel = model
-					nearestRoot = root
-				end
+				checkCandidate(obj.Parent)
 			end
 		end
 	end
 
-	return nearestModel, nearestRoot
+	if bestPriorityModel and bestPriorityRoot then
+		return bestPriorityModel, bestPriorityRoot, true
+	end
+
+	return nearestModel, nearestRoot, false
 end
 
 local lastAttackTime = 0
