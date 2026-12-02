@@ -70,17 +70,30 @@ local function getPartWorldPos(obj)
 	return nil
 end
 
+local function isIgnoredStepOrDecor(model)
+	local cur = model
+	while cur and cur ~= workspace do
+		local n = cur.Name:lower()
+		if n:find("zs_prompt") or n:find("pedaco") or n:find("retrato") or n:find("portal") or n:find("porta") or n:find("pilar") or n:find("vela") or n:find("nevoa") or n:find("decoracao") or n:find("map_scripts_parts") then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
 local function isValidEnemyModel(model, myPos, maxDist)
 	if not model or not model:IsA("Model") then return false, nil, math.huge end
 	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
+	if isIgnoredStepOrDecor(model) then return false, nil, math.huge end
 
-	local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
+	local hum = model:FindFirstChildOfClass("Humanoid") or model:FindFirstChild("Enemy")
 	local root = model:FindFirstChild("HumanoidRootPart")
-		or model:FindFirstChild("Head")
-		or model.PrimaryPart
-		or model:FindFirstChildWhichIsA("BasePart")
 
-	if hum and hum:IsA("Humanoid") and hum.Health > 0 and root and root.Parent then
+	if hum and hum:IsA("Humanoid") and hum.Health > 0 and root and root:IsA("BasePart") and root.Parent then
+		if root.Transparency >= 0.95 then
+			return false, nil, math.huge
+		end
 		local dist = (root.Position - myPos).Magnitude
 		if maxDist and dist > maxDist then
 			return false, nil, math.huge
@@ -248,13 +261,13 @@ RunService.Heartbeat:Connect(function()
 	local root = getRoot()
 	if not root then return end
 
-	local nearEnemyModel, nearEnemyRoot = findNearestEnemy(root.Position, 90)
-	if nearEnemyModel and nearEnemyRoot then
+	local enemyModel, enemyRoot = findNearestEnemy(root.Position, 75)
+	if enemyModel and enemyRoot then
 		step5DodgeActive = false
 		step5DodgePos = nil
 		clearMotion(root)
-		local hoverPos = nearEnemyRoot.Position + Vector3.new(0, 6, 0)
-		root.CFrame = CFrame.lookAt(hoverPos, nearEnemyRoot.Position)
+		local hoverPos = enemyRoot.Position + Vector3.new(0, 6, 0)
+		root.CFrame = CFrame.lookAt(hoverPos, enemyRoot.Position)
 		performAttack()
 		return
 	end
@@ -290,15 +303,6 @@ RunService.Heartbeat:Connect(function()
 			lastFire = tick()
 			triggerPromptSafe(prompt)
 		end
-		return
-	end
-
-	local anyEnemyModel, anyEnemyRoot = findNearestEnemy(root.Position, nil)
-	if anyEnemyModel and anyEnemyRoot then
-		clearMotion(root)
-		local hoverPos = anyEnemyRoot.Position + Vector3.new(0, 6, 0)
-		root.CFrame = CFrame.lookAt(hoverPos, anyEnemyRoot.Position)
-		performAttack()
 		return
 	end
 
