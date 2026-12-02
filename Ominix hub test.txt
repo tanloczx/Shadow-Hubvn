@@ -125,6 +125,23 @@ local function resolveTransformFn()
 	return nil
 end
 
+local isHealingRetreat = false
+local skyAnchorPos = nil
+local skyBodyVel = nil
+local lastRetreatTransform = 0
+local lastRetreatSkillC = 0
+local lastRestoreTransform = 0
+
+local function getActiveTransformTarget()
+	if cfg and cfg.AutoSkyHealRetreat and isHealingRetreat then
+		return "waterhazard"
+	end
+	if cfg and cfg.AutoTransform and cfg.SelectedAlien and cfg.SelectedAlien ~= "None" and cfg.SelectedAlien ~= "Human" then
+		return cfg.SelectedAlien
+	end
+	return nil
+end
+
 local function doTransform(alienName)
 	if not alienName or alienName == "None" or alienName == "Human" then return end
 	if tick() - lastTransformAttempt < 1 then return end
@@ -283,6 +300,107 @@ local AllAliensList = {
 	"osmosian", "monsterosmosian", "masteredosmosian", "Mastermonsterosmosian",
 	"malware", "highbreed", "vilgax", "Wizard", "maltruant", "evilwaybig",
 }
+
+local function triggerSkillC()
+	local now = tick()
+	if now - lastRetreatSkillC < 1.1 then return end
+	lastRetreatSkillC = now
+
+	pcall(function()
+		local char = player.Character
+		if char then
+			for _, tool in ipairs(char:GetChildren()) do
+				if tool:IsA("Tool") then
+					tool:Activate()
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.C, false, game)
+		task.delay(0.08, function()
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.C, false, game)
+			end)
+		end)
+	end)
+end
+
+local function enableHighSkyHeal(root)
+	if not root then return end
+	if not skyAnchorPos then
+		skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
+	end
+	clearSkyForces(root)
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = CFrame.new(skyAnchorPos)
+
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+	skyBodyVel = bv
+end
+
+local function handleSkyHealRetreat(root, hum)
+	if not cfg.AutoSkyHealRetreat then
+		if isHealingRetreat then
+			isHealingRetreat = false
+			skyAnchorPos = nil
+			if not cfg.SkyHide then
+				disableSkyHide(true)
+			end
+			local restoreTarget = getActiveTransformTarget()
+			if restoreTarget then
+				lastTransformAttempt = 0
+				doTransform(restoreTarget)
+			end
+		end
+		return false
+	end
+
+	local hpPercent = (hum.Health / math.max(hum.MaxHealth, 1)) * 100
+	if hpPercent < 30 and not isHealingRetreat then
+		isHealingRetreat = true
+		skyAnchorPos = root.Position + Vector3.new(0, 260, 0)
+		lastRetreatTransform = 0
+		setStatus("Máu <30% - Bay cao, đổi Waterhazard & dùng Skill C...")
+		enableHighSkyHeal(root)
+		lastTransformAttempt = 0
+		doTransform("waterhazard")
+		triggerSkillC()
+		return true
+	elseif isHealingRetreat then
+		if hpPercent >= 98 then
+			isHealingRetreat = false
+			skyAnchorPos = nil
+			if not cfg.SkyHide then
+				disableSkyHide(true)
+			end
+			local restoreTarget = getActiveTransformTarget()
+			if restoreTarget and tostring(restoreTarget):lower() ~= "waterhazard" then
+				lastTransformAttempt = 0
+				doTransform(restoreTarget)
+			end
+			setStatus("Máu đã hồi full! Đổi lại Alien & đánh tiếp...")
+			return false
+		else
+			enableHighSkyHeal(root)
+			if tick() - lastRetreatTransform >= 2.5 then
+				lastRetreatTransform = tick()
+				lastTransformAttempt = 0
+				doTransform("waterhazard")
+			end
+			triggerSkillC()
+			setStatus(string.format("Đang hồi máu (%.0f%%) bằng Waterhazard Skill C...", hpPercent))
+			return true
+		end
+	end
+
+	return false
+end
 
 local RaidLocations = {
 	["Lv 0 - Defense of the Earth (Raid)"] = Vector3.new(-1173, 7, -3452),
@@ -1366,7 +1484,7 @@ createSlider(raidTab, "Chỉnh độ cao bay đánh quái", 1, 45, cfg.HoverDist
 	saveConfig()
 end)
 
-createToggle(raidTab, "Auto Sky Heal Retreat (<20% HP)", cfg.AutoSkyHealRetreat, function(enabled)
+createToggle(raidTab, "Auto Sky Heal Retreat (<30% HP)", cfg.AutoSkyHealRetreat, function(enabled)
 	cfg.AutoSkyHealRetreat = enabled
 	if not enabled then
 		isHealingRetreat = false
