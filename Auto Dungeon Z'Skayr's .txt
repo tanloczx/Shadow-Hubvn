@@ -1,6 +1,5 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 
 local step1Names = {
@@ -68,101 +67,6 @@ local function getPartWorldPos(obj)
 		if p then return p.Position end
 	end
 	return nil
-end
-
-local function isIgnoredStepOrDecor(model)
-	local cur = model
-	while cur and cur ~= workspace do
-		local n = cur.Name:lower()
-		if n:find("zs_prompt") or n:find("pedaco") or n:find("retrato") or n:find("portal") or n:find("porta") or n:find("pilar") or n:find("vela") or n:find("nevoa") or n:find("decoracao") or n:find("map_scripts_parts") then
-			return true
-		end
-		cur = cur.Parent
-	end
-	return false
-end
-
-local function isValidEnemyModel(model, myPos, maxDist)
-	if not model or not model:IsA("Model") then return false, nil, math.huge end
-	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
-	if isIgnoredStepOrDecor(model) then return false, nil, math.huge end
-
-	local hum = model:FindFirstChildOfClass("Humanoid") or model:FindFirstChild("Enemy")
-	local root = model:FindFirstChild("HumanoidRootPart")
-
-	if hum and hum:IsA("Humanoid") and hum.Health > 0 and root and root:IsA("BasePart") and root.Parent then
-		if root.Transparency >= 0.95 then
-			return false, nil, math.huge
-		end
-		local dist = (root.Position - myPos).Magnitude
-		if maxDist and dist > maxDist then
-			return false, nil, math.huge
-		end
-		return true, root, dist
-	end
-	return false, nil, math.huge
-end
-
-local function findNearestEnemy(myPos, maxDist)
-	local nearestModel = nil
-	local nearestRoot = nil
-	local shortestDist = math.huge
-
-	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
-	if npcFolder then
-		for _, obj in ipairs(npcFolder:GetChildren()) do
-			local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
-			local ok, root, dist = isValidEnemyModel(model, myPos, maxDist)
-			if ok and dist < shortestDist then
-				shortestDist = dist
-				nearestModel = model
-				nearestRoot = root
-			end
-		end
-	end
-
-	if not nearestModel then
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
-				local model = obj.Parent
-				local ok, root, dist = isValidEnemyModel(model, myPos, maxDist)
-				if ok and dist < shortestDist then
-					shortestDist = dist
-					nearestModel = model
-					nearestRoot = root
-				end
-			end
-		end
-	end
-
-	return nearestModel, nearestRoot
-end
-
-local lastAttackTime = 0
-local function performAttack()
-	if tick() - lastAttackTime < 0.12 then return end
-	lastAttackTime = tick()
-
-	pcall(function()
-		if sethiddenproperty then
-			sethiddenproperty(player, "SimulationRadius", math.huge)
-			sethiddenproperty(player, "MaxSimulationRadius", math.huge)
-		end
-	end)
-
-	pcall(function()
-		local char = player.Character
-		if char then
-			local tool = char:FindFirstChildOfClass("Tool")
-			if tool then
-				tool:Activate()
-			end
-		end
-		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-		task.defer(function()
-			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-		end)
-	end)
 end
 
 local function findPromptNear(obj)
@@ -260,17 +164,6 @@ local lastFire = 0
 RunService.Heartbeat:Connect(function()
 	local root = getRoot()
 	if not root then return end
-
-	local enemyModel, enemyRoot = findNearestEnemy(root.Position, 75)
-	if enemyModel and enemyRoot then
-		step5DodgeActive = false
-		step5DodgePos = nil
-		clearMotion(root)
-		local hoverPos = enemyRoot.Position + Vector3.new(0, 6, 0)
-		root.CFrame = CFrame.lookAt(hoverPos, enemyRoot.Position)
-		performAttack()
-		return
-	end
 
 	if step5DodgeActive and step5DodgePos then
 		if tick() - step5DodgeStart < 12 then
