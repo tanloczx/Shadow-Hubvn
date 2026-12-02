@@ -1,0 +1,319 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local player = Players.LocalPlayer
+
+local step1Names = {
+	"ZS_Prompt_Pedaco1",
+	"ZS_Prompt_Pedaco2",
+	"ZS_Prompt_Pedaco3",
+}
+
+local step2Names = {
+	"ZS_Prompt_Retrato",
+}
+
+local step3Names = {
+	"ZS_Prompt_PortalIp6",
+	"ZS_Prompt_PortalTopo",
+}
+
+local step4Names = {
+	"ZS_Prompt_Porta_N",
+}
+
+local step5Names = {
+	"Pilar De Chamas",
+}
+
+local step5DodgeActive = false
+local step5DodgePos = nil
+local step5DodgeStart = 0
+local lastStep5TouchTime = 0
+
+local function getRoot()
+	local char = player.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function clearMotion(root)
+	if not root then return end
+	for _, v in ipairs(root:GetChildren()) do
+		if v:IsA("BodyVelocity") or v:IsA("BodyPosition") or v:IsA("LinearVelocity") or v:IsA("VectorForce") then
+			v:Destroy()
+		end
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function holdHighSky(root, targetPos)
+	if not root or not targetPos then return end
+	clearMotion(root)
+	root.CFrame = CFrame.new(targetPos)
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	bv.Velocity = Vector3.zero
+	bv.Parent = root
+end
+
+local function getPartWorldPos(obj)
+	if not obj then return nil end
+	if obj:IsA("BasePart") then
+		return obj.Position
+	elseif obj:IsA("Attachment") then
+		return obj.WorldPosition
+	elseif obj:IsA("Model") then
+		local p = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+		if p then return p.Position end
+	end
+	return nil
+end
+
+local function isValidEnemyModel(model, myPos, maxDist)
+	if not model or not model:IsA("Model") then return false, nil, math.huge end
+	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
+
+	local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
+	local root = model:FindFirstChild("HumanoidRootPart")
+		or model:FindFirstChild("Head")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart")
+
+	if hum and hum:IsA("Humanoid") and hum.Health > 0 and root and root.Parent then
+		local dist = (root.Position - myPos).Magnitude
+		if maxDist and dist > maxDist then
+			return false, nil, math.huge
+		end
+		return true, root, dist
+	end
+	return false, nil, math.huge
+end
+
+local function findNearestEnemy(myPos, maxDist)
+	local nearestModel = nil
+	local nearestRoot = nil
+	local shortestDist = math.huge
+
+	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
+	if npcFolder then
+		for _, obj in ipairs(npcFolder:GetChildren()) do
+			local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
+			local ok, root, dist = isValidEnemyModel(model, myPos, maxDist)
+			if ok and dist < shortestDist then
+				shortestDist = dist
+				nearestModel = model
+				nearestRoot = root
+			end
+		end
+	end
+
+	if not nearestModel then
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
+				local model = obj.Parent
+				local ok, root, dist = isValidEnemyModel(model, myPos, maxDist)
+				if ok and dist < shortestDist then
+					shortestDist = dist
+					nearestModel = model
+					nearestRoot = root
+				end
+			end
+		end
+	end
+
+	return nearestModel, nearestRoot
+end
+
+local lastAttackTime = 0
+local function performAttack()
+	if tick() - lastAttackTime < 0.12 then return end
+	lastAttackTime = tick()
+
+	pcall(function()
+		if sethiddenproperty then
+			sethiddenproperty(player, "SimulationRadius", math.huge)
+			sethiddenproperty(player, "MaxSimulationRadius", math.huge)
+		end
+	end)
+
+	pcall(function()
+		local char = player.Character
+		if char then
+			local tool = char:FindFirstChildOfClass("Tool")
+			if tool then
+				tool:Activate()
+			end
+		end
+		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+		task.defer(function()
+			VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+		end)
+	end)
+end
+
+local function findPromptNear(obj)
+	if not obj then return nil end
+	if obj:IsA("ProximityPrompt") then return obj end
+	local p = obj:FindFirstChildOfClass("ProximityPrompt") or obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+	if p then return p end
+	if obj.Parent then
+		for _, d in ipairs(obj.Parent:GetDescendants()) do
+			if d:IsA("ProximityPrompt") then
+				return d
+			end
+		end
+	end
+	return nil
+end
+
+local function findTargetPrompt(nameList, myPos)
+	local bestObj = nil
+	local bestPrompt = nil
+	local bestPos = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		for _, targetName in ipairs(nameList) do
+			if obj.Name == targetName then
+				local prompt = findPromptNear(obj)
+				local pos = getPartWorldPos(prompt and prompt.Parent) or getPartWorldPos(obj)
+				if pos then
+					local d = (pos - myPos).Magnitude
+					if (not prompt or prompt.Enabled) and d < bestDist then
+						bestDist = d
+						bestObj = obj
+						bestPrompt = prompt
+						bestPos = pos
+					end
+				end
+			end
+		end
+	end
+
+	return bestObj, bestPrompt, bestPos, bestDist
+end
+
+local function findObjectByNames(nameList, myPos)
+	local bestObj = nil
+	local bestPos = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		for _, targetName in ipairs(nameList) do
+			if obj.Name == targetName then
+				local pos = getPartWorldPos(obj)
+				if pos then
+					local d = (pos - myPos).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestObj = obj
+						bestPos = pos
+					end
+				end
+			end
+		end
+	end
+
+	return bestObj, bestPos, bestDist
+end
+
+local function triggerPromptSafe(prompt)
+	if not prompt then return end
+	pcall(function()
+		prompt.Enabled = true
+		prompt.MaxActivationDistance = math.max(prompt.MaxActivationDistance, 60)
+	end)
+	local fired = false
+	pcall(function()
+		if type(fireproximityprompt) == "function" then
+			fireproximityprompt(prompt)
+			fired = true
+		end
+	end)
+	if not fired then
+		pcall(function()
+			prompt:InputHoldBegin()
+			task.delay(0.1, function()
+				pcall(function()
+					prompt:InputHoldEnd()
+				end)
+			end)
+		end)
+	end
+end
+
+local lastFire = 0
+RunService.Heartbeat:Connect(function()
+	local root = getRoot()
+	if not root then return end
+
+	local nearEnemyModel, nearEnemyRoot = findNearestEnemy(root.Position, 90)
+	if nearEnemyModel and nearEnemyRoot then
+		step5DodgeActive = false
+		step5DodgePos = nil
+		clearMotion(root)
+		local hoverPos = nearEnemyRoot.Position + Vector3.new(0, 6, 0)
+		root.CFrame = CFrame.lookAt(hoverPos, nearEnemyRoot.Position)
+		performAttack()
+		return
+	end
+
+	if step5DodgeActive and step5DodgePos then
+		if tick() - step5DodgeStart < 12 then
+			holdHighSky(root, step5DodgePos)
+			return
+		else
+			step5DodgeActive = false
+			step5DodgePos = nil
+			clearMotion(root)
+		end
+	end
+
+	local obj, prompt, pos, dist = findTargetPrompt(step1Names, root.Position)
+	if not obj or not pos then
+		obj, prompt, pos, dist = findTargetPrompt(step2Names, root.Position)
+	end
+	if not obj or not pos then
+		obj, prompt, pos, dist = findTargetPrompt(step3Names, root.Position)
+	end
+	if not obj or not pos then
+		obj, prompt, pos, dist = findTargetPrompt(step4Names, root.Position)
+	end
+
+	if obj and pos then
+		clearMotion(root)
+		if dist > 4 then
+			root.CFrame = CFrame.new(pos + Vector3.new(0, 2, 0))
+		end
+		if prompt and tick() - lastFire >= 0.2 then
+			lastFire = tick()
+			triggerPromptSafe(prompt)
+		end
+		return
+	end
+
+	local anyEnemyModel, anyEnemyRoot = findNearestEnemy(root.Position, nil)
+	if anyEnemyModel and anyEnemyRoot then
+		clearMotion(root)
+		local hoverPos = anyEnemyRoot.Position + Vector3.new(0, 6, 0)
+		root.CFrame = CFrame.lookAt(hoverPos, anyEnemyRoot.Position)
+		performAttack()
+		return
+	end
+
+	local pilarObj, pilarPos = findObjectByNames(step5Names, root.Position)
+	if pilarObj and pilarPos and tick() - lastStep5TouchTime >= 13 then
+		clearMotion(root)
+		root.CFrame = CFrame.new(pilarPos + Vector3.new(0, 2, 0))
+		local pPrompt = findPromptNear(pilarObj)
+		if pPrompt then
+			triggerPromptSafe(pPrompt)
+		end
+		lastStep5TouchTime = tick()
+		step5DodgeActive = true
+		step5DodgePos = pilarPos + Vector3.new(0, 260, 0)
+		step5DodgeStart = tick()
+		holdHighSky(root, step5DodgePos)
+	end
+end)
