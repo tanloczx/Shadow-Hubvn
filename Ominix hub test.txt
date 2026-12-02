@@ -464,25 +464,9 @@ local function setStatus(text)
 	end
 end
 
-local priorityEnemyNames = {
-	"diamond",
-}
-
-local function isPriorityEnemyName(name)
-	if not name or name == "" then return false end
-	local nl = tostring(name):lower()
-	for _, target in ipairs(priorityEnemyNames) do
-		local tl = tostring(target):lower()
-		if tl ~= "" and (nl == tl or nl:find(tl, 1, true) ~= nil) then
-			return true
-		end
-	end
-	return false
-end
-
 local function isValidEnemyModel(model, myPos)
-	if not model or not model:IsA("Model") then return false, nil, math.huge end
-	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, math.huge end
+	if not model or not model:IsA("Model") then return false, nil, nil end
+	if model == player.Character or Players:GetPlayerFromCharacter(model) then return false, nil, nil end
 
 	local hum = model:FindFirstChild("Enemy") or model:FindFirstChildOfClass("Humanoid")
 	local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
@@ -495,54 +479,38 @@ local function isValidEnemyModel(model, myPos)
 end
 
 local function findNearestAliveEnemy(myPos)
-	local bestPriorityModel = nil
-	local bestPriorityRoot = nil
-	local shortestPriorityDist = math.huge
-
 	local nearestModel = nil
 	local nearestRoot = nil
 	local shortestDist = math.huge
-
-	local function checkCandidate(model)
-		local ok, root, dist = isValidEnemyModel(model, myPos)
-		if not ok or not root then return end
-
-		if isPriorityEnemyName(model.Name) then
-			if dist < shortestPriorityDist then
-				shortestPriorityDist = dist
-				bestPriorityModel = model
-				bestPriorityRoot = root
-			end
-		end
-
-		if dist < shortestDist then
-			shortestDist = dist
-			nearestModel = model
-			nearestRoot = root
-		end
-	end
 
 	local npcFolder = workspace:FindFirstChild("NPC DAMAGE")
 	if npcFolder then
 		for _, obj in ipairs(npcFolder:GetChildren()) do
 			local model = obj:IsA("Model") and obj or (obj:IsA("Humanoid") and obj.Parent)
-			checkCandidate(model)
-		end
-	end
-
-	if not bestPriorityModel and not nearestModel then
-		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
-				checkCandidate(obj.Parent)
+			local ok, root, dist = isValidEnemyModel(model, myPos)
+			if ok and dist < shortestDist then
+				shortestDist = dist
+				nearestModel = model
+				nearestRoot = root
 			end
 		end
 	end
 
-	if bestPriorityModel and bestPriorityRoot then
-		return bestPriorityModel, bestPriorityRoot, true
+	if not nearestModel then
+		for _, obj in ipairs(workspace:GetDescendants()) do
+			if obj:IsA("Humanoid") and obj.Health > 0 and obj.Parent then
+				local model = obj.Parent
+				local ok, root, dist = isValidEnemyModel(model, myPos)
+				if ok and dist < shortestDist then
+					shortestDist = dist
+					nearestModel = model
+					nearestRoot = root
+				end
+			end
+		end
 	end
 
-	return nearestModel, nearestRoot, false
+	return nearestModel, nearestRoot
 end
 
 local lastAttackTime = 0
