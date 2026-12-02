@@ -1151,13 +1151,279 @@ RunService.Heartbeat:Connect(function()
 	end)
 end)
 
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+cfg.SelectedSkills = type(cfg.SelectedSkills) == "table" and cfg.SelectedSkills or {}
+cfg.AutoSkill = cfg.AutoSkill == true
+
+local skillList = {"Z", "X", "C", "V", "F"}
+local skillKeyMap = {
+	Z = Enum.KeyCode.Z,
+	X = Enum.KeyCode.X,
+	C = Enum.KeyCode.C,
+	V = Enum.KeyCode.V,
+	F = Enum.KeyCode.F,
+}
+
+local function isSkillSelected(skillName)
+	for _, s in ipairs(cfg.SelectedSkills) do
+		if s == skillName then
+			return true
+		end
+	end
+	return false
+end
+
+local function toggleSkillSelection(skillName)
+	for i, s in ipairs(cfg.SelectedSkills) do
+		if s == skillName then
+			table.remove(cfg.SelectedSkills, i)
+			return false
+		end
+	end
+	table.insert(cfg.SelectedSkills, skillName)
+	return true
+end
+
+local function getSelectedSkillsLabel()
+	if #cfg.SelectedSkills == 0 then
+		return "None"
+	end
+	local ordered = {}
+	for _, k in ipairs(skillList) do
+		if isSkillSelected(k) then
+			table.insert(ordered, k)
+		end
+	end
+	return table.concat(ordered, ", ")
+end
+
+local function castSingleSkill(skillName)
+	local keyCode = skillKeyMap[skillName]
+	if not keyCode then return end
+
+	pcall(function()
+		local char = player.Character
+		if char then
+			local tool = char:FindFirstChildOfClass("Tool")
+			if tool then
+				tool:Activate()
+			end
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+		task.delay(0.06, function()
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+			end)
+		end)
+	end)
+end
+
+local function createAutoSkillSection(parentContainer, layoutOrderStart)
+	local baseOrder = layoutOrderStart or 1
+
+	local dropHolder = Instance.new("Frame")
+	dropHolder.Name = "MultiSkillDropdownHolder"
+	dropHolder.Size = UDim2.new(1, 0, 0, 36)
+	dropHolder.BackgroundColor3 = Color3.fromRGB(22, 0, 0)
+	dropHolder.BorderSizePixel = 0
+	dropHolder.ClipsDescendants = true
+	dropHolder.LayoutOrder = baseOrder
+	dropHolder.Parent = parentContainer
+
+	local dropCorner = Instance.new("UICorner")
+	dropCorner.CornerRadius = UDim.new(0, 6)
+	dropCorner.Parent = dropHolder
+
+	local dropStroke = Instance.new("UIStroke")
+	dropStroke.Color = Color3.fromRGB(255, 0, 0)
+	dropStroke.Thickness = 1
+	dropStroke.Parent = dropHolder
+
+	local headerBtn = Instance.new("TextButton")
+	headerBtn.Name = "HeaderBtn"
+	headerBtn.Size = UDim2.new(1, 0, 0, 36)
+	headerBtn.BackgroundTransparency = 1
+	headerBtn.Text = ""
+	headerBtn.Parent = dropHolder
+
+	local headerTitle = Instance.new("TextLabel")
+	headerTitle.Size = UDim2.new(0.45, 0, 1, 0)
+	headerTitle.Position = UDim2.new(0, 10, 0, 0)
+	headerTitle.BackgroundTransparency = 1
+	headerTitle.Font = Enum.Font.GothamSemibold
+	headerTitle.TextSize = 13
+	headerTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
+	headerTitle.TextXAlignment = Enum.TextXAlignment.Left
+	headerTitle.Text = "Chọn Skill (Multi)"
+	headerTitle.Parent = headerBtn
+
+	local headerValue = Instance.new("TextLabel")
+	headerValue.Size = UDim2.new(0.55, -16, 1, 0)
+	headerValue.Position = UDim2.new(0.45, 0, 0, 0)
+	headerValue.BackgroundTransparency = 1
+	headerValue.Font = Enum.Font.Gotham
+	headerValue.TextSize = 12
+	headerValue.TextColor3 = Color3.fromRGB(255, 90, 90)
+	headerValue.TextXAlignment = Enum.TextXAlignment.Right
+	headerValue.TextTruncate = Enum.TextTruncate.AtEnd
+	headerValue.Text = getSelectedSkillsLabel() .. "  ▼"
+	headerValue.Parent = headerBtn
+
+	local listFrame = Instance.new("Frame")
+	listFrame.Name = "OptionList"
+	listFrame.Size = UDim2.new(1, -12, 0, #skillList * 30)
+	listFrame.Position = UDim2.new(0, 6, 0, 38)
+	listFrame.BackgroundTransparency = 1
+	listFrame.Parent = dropHolder
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Padding = UDim.new(0, 4)
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = listFrame
+
+	local isOpen = false
+	local optionButtons = {}
+
+	local function refreshOptionVisuals()
+		headerValue.Text = getSelectedSkillsLabel() .. (isOpen and "  ▲" or "  ▼")
+		for _, skillName in ipairs(skillList) do
+			local btn = optionButtons[skillName]
+			if btn then
+				local active = isSkillSelected(skillName)
+				btn.BackgroundColor3 = active and Color3.fromRGB(130, 0, 0) or Color3.fromRGB(32, 5, 5)
+				btn.Text = (active and "✓  Skill " or "    Skill ") .. skillName
+			end
+		end
+	end
+
+	for idx, skillName in ipairs(skillList) do
+		local optBtn = Instance.new("TextButton")
+		optBtn.Name = "SkillOpt_" .. skillName
+		optBtn.Size = UDim2.new(1, 0, 0, 26)
+		optBtn.BackgroundColor3 = Color3.fromRGB(32, 5, 5)
+		optBtn.BorderSizePixel = 0
+		optBtn.Font = Enum.Font.GothamSemibold
+		optBtn.TextSize = 12
+		optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		optBtn.TextXAlignment = Enum.TextXAlignment.Left
+		optBtn.LayoutOrder = idx
+		optBtn.Parent = listFrame
+
+		local optPad = Instance.new("UIPadding")
+		optPad.PaddingLeft = UDim.new(0, 10)
+		optPad.Parent = optBtn
+
+		local optCorner = Instance.new("UICorner")
+		optCorner.CornerRadius = UDim.new(0, 5)
+		optCorner.Parent = optBtn
+
+		optBtn.MouseButton1Click:Connect(function()
+			toggleSkillSelection(skillName)
+			refreshOptionVisuals()
+			if type(saveConfig) == "function" then
+				pcall(saveConfig)
+			end
+		end)
+
+		optionButtons[skillName] = optBtn
+	end
+
+	headerBtn.MouseButton1Click:Connect(function()
+		isOpen = not isOpen
+		dropHolder.Size = isOpen and UDim2.new(1, 0, 0, 42 + (#skillList * 30)) or UDim2.new(1, 0, 0, 36)
+		refreshOptionVisuals()
+	end)
+
+	refreshOptionVisuals()
+
+	local toggleHolder = Instance.new("Frame")
+	toggleHolder.Name = "AutoSkillToggleHolder"
+	toggleHolder.Size = UDim2.new(1, 0, 0, 36)
+	toggleHolder.BackgroundColor3 = Color3.fromRGB(22, 0, 0)
+	toggleHolder.BorderSizePixel = 0
+	toggleHolder.LayoutOrder = baseOrder + 1
+	toggleHolder.Parent = parentContainer
+
+	local togCorner = Instance.new("UICorner")
+	togCorner.CornerRadius = UDim.new(0, 6)
+	togCorner.Parent = toggleHolder
+
+	local togStroke = Instance.new("UIStroke")
+	togStroke.Color = Color3.fromRGB(255, 0, 0)
+	togStroke.Thickness = 1
+	togStroke.Parent = toggleHolder
+
+	local togLabel = Instance.new("TextLabel")
+	togLabel.Size = UDim2.new(0.7, 0, 1, 0)
+	togLabel.Position = UDim2.new(0, 10, 0, 0)
+	togLabel.BackgroundTransparency = 1
+	togLabel.Font = Enum.Font.GothamSemibold
+	togLabel.TextSize = 13
+	togLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	togLabel.TextXAlignment = Enum.TextXAlignment.Left
+	togLabel.Text = "Auto Skill"
+	togLabel.Parent = toggleHolder
+
+	local togBtn = Instance.new("TextButton")
+	togBtn.Name = "ToggleBtn"
+	togBtn.Size = UDim2.new(0, 56, 0, 22)
+	togBtn.Position = UDim2.new(1, -66, 0.5, -11)
+	togBtn.BorderSizePixel = 0
+	togBtn.Font = Enum.Font.GothamBold
+	togBtn.TextSize = 11
+	togBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	togBtn.Parent = toggleHolder
+
+	local btnCorner = Instance.new("UICorner")
+	btnCorner.CornerRadius = UDim.new(0, 5)
+	btnCorner.Parent = togBtn
+
+	local function refreshToggleVisual()
+		togBtn.BackgroundColor3 = cfg.AutoSkill and Color3.fromRGB(220, 0, 0) or Color3.fromRGB(55, 15, 15)
+		togBtn.Text = cfg.AutoSkill and "ON" or "OFF"
+	end
+
+	togBtn.MouseButton1Click:Connect(function()
+		cfg.AutoSkill = not cfg.AutoSkill
+		refreshToggleVisual()
+		if type(saveConfig) == "function" then
+			pcall(saveConfig)
+		end
+	end)
+
+	refreshToggleVisual()
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.25)
+		if cfg.AutoSkill and #cfg.SelectedSkills > 0 then
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				for _, skillName in ipairs(skillList) do
+					if not cfg.AutoSkill then break end
+					if isSkillSelected(skillName) then
+						castSingleSkill(skillName)
+						task.wait(0.22)
+					end
+				end
+			end
+		end
+	end
+end)
+
 for _, name in ipairs({"OmniX_Custom_UI", "OmniX_Reopen_UI"}) do
 	local old = playerGui:FindFirstChild(name)
 	if old then old:Destroy() end
 end
 
 local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "OmniX_Custom_UI"
+screenGui.Name = "DraconicHub"
 screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = playerGui
@@ -1627,7 +1893,7 @@ end
 
 local alienTab = createTab("Aliens Omnitrix", 1)
 local raidTab = createTab("Auto Raid", 2)
-
+local skillTab = createTab("Auto Skill", 3)
 createDropdown(alienTab, "Chọn Alien biến hình", AllAliensList, cfg.SelectedAlien, function(chosen)
 	cfg.SelectedAlien = chosen
 	lastAppliedAlien = nil
@@ -1696,6 +1962,16 @@ createToggle(raidTab, "Sky Hide (Bay ẩn trên cao)", cfg.SkyHide, function(ena
 	else
 		disableSkyHide(true)
 	end
+end)
+
+createDropdown(skillTab, "Chọn Skill", {"Z", "X", "C", "V", "F"}, cfg.SelectedSkill or "Z", function(chosen)
+	cfg.SelectedSkill = chosen
+	saveConfig()
+end)
+
+createToggle(skillTab, "Auto Skill", cfg.AutoSkill, function(state)
+	cfg.AutoSkill = state
+	saveConfig()
 end)
 
 local function applyMinimized(state)
