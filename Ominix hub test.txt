@@ -358,12 +358,218 @@ local function doTransform(alienName)
 	lastTransformedAlien = alienName
 end
 
+local lastTransformAttempt = 0
+local lastTransformedAlien = nil
+local transformDoneForCurrent = false
+
+local function isValidAlienName(alienName)
+	return alienName and alienName ~= "" and alienName ~= "None" and alienName ~= "Human"
+end
+
+local function isAnyAlienActiveOnPlayer(char, specificAlien)
+	local target = specificAlien and tostring(specificAlien):lower() or nil
+
+	if char then
+		for attrName, attrVal in pairs(char:GetAttributes()) do
+			local k = tostring(attrName):lower()
+			local v = tostring(attrVal):lower()
+			if k:find("alien") or k:find("morph") or k:find("form") or k:find("omnitrix") or k:find("transform") then
+				if type(attrVal) == "boolean" and attrVal == true then
+					if not target or k:find(target, 1, true) then
+						return true
+					end
+				elseif type(attrVal) == "string" and attrVal ~= "" and attrVal:lower() ~= "none" and attrVal:lower() ~= "human" then
+					if not target or v:find(target, 1, true) then
+						return true
+					end
+				end
+			end
+		end
+
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			for attrName, attrVal in pairs(hum:GetAttributes()) do
+				local v = tostring(attrVal):lower()
+				if type(attrVal) == "boolean" and attrVal == true and tostring(attrName):lower():find("alien") then
+					return true
+				elseif type(attrVal) == "string" and attrVal ~= "" and attrVal:lower() ~= "none" and attrVal:lower() ~= "human" then
+					if not target or v:find(target, 1, true) then
+						return true
+					end
+				end
+			end
+		end
+
+		for _, obj in ipairs(char:GetChildren()) do
+			local n = obj.Name:lower()
+			if target then
+				if n == target or n:find(target, 1, true) then
+					return true
+				end
+			else
+				if n:find("alien") or n:find("morph") or n:find("omnitrix") then
+					return true
+				end
+			end
+		end
+	end
+
+	if player then
+		for attrName, attrVal in pairs(player:GetAttributes()) do
+			local k = tostring(attrName):lower()
+			local v = tostring(attrVal):lower()
+			if k:find("alien") or k:find("morph") or k:find("form") or k:find("omnitrix") or k:find("transform") then
+				if type(attrVal) == "boolean" and attrVal == true then
+					if not target or k:find(target, 1, true) then
+						return true
+					end
+				elseif type(attrVal) == "string" and attrVal ~= "" and attrVal:lower() ~= "none" and attrVal:lower() ~= "human" then
+					if not target or v:find(target, 1, true) then
+						return true
+					end
+				end
+			end
+		end
+
+		local inv = player:FindFirstChild("Inventory")
+		local aliensFolder = inv and inv:FindFirstChild("Aliens")
+		if aliensFolder then
+			for _, item in ipairs(aliensFolder:GetChildren()) do
+				local iname = item.Name:lower()
+				if item:IsA("BoolValue") and item.Value == true then
+					if not target or iname == target then
+						return true
+					end
+				elseif item:IsA("StringValue") and item.Value ~= "" then
+					if not target or item.Value:lower():find(target, 1, true) then
+						return true
+					end
+				end
+				for attrName, attrVal in pairs(item:GetAttributes()) do
+					local ak = tostring(attrName):lower()
+					if (ak:find("equip") or ak:find("active") or ak:find("morph") or ak:find("current")) and attrVal == true then
+						if not target or iname == target then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false
+end
+
+local function isCharacterTransformed(char, alienName)
+	if not isValidAlienName(alienName) then
+		return false
+	end
+
+	local target = tostring(alienName):lower()
+
+	if isAnyAlienActiveOnPlayer(char, alienName) then
+		return true
+	end
+
+	if transformDoneForCurrent and lastTransformedAlien and tostring(lastTransformedAlien):lower() == target then
+		return true
+	end
+
+	return false
+end
+
+local function doTransform(alienName)
+	if not isValidAlienName(alienName) then return end
+
+	local char = player.Character
+	if isCharacterTransformed(char, alienName) then
+		return
+	end
+
+	if transformDoneForCurrent and lastTransformedAlien and tostring(lastTransformedAlien):lower() == tostring(alienName):lower() then
+		return
+	end
+
+	if tick() - lastTransformAttempt < 1.2 then return end
+	lastTransformAttempt = tick()
+
+	if type(resolveTransformFn) == "function" then
+		local fn = resolveTransformFn()
+		if fn then
+			pcall(fn, alienName)
+		end
+	end
+
+	pcall(function()
+		local misc = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Misc")
+		if misc and misc:IsA("ModuleScript") then
+			local m = require(misc)
+			if m and m.ClassUtilites and m.ClassUtilites.Ominitrix then
+				for k, v in pairs(m.ClassUtilites.Ominitrix) do
+					if type(v) == "function" and tostring(k):lower():find("trans") then
+						pcall(v, player, alienName)
+						pcall(v, alienName)
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local rfFolder = ReplicatedStorage:FindFirstChild("RemoteFunctions")
+		local candidates = {
+			remotesFolder and remotesFolder:FindFirstChild("Transform"),
+			remotesFolder and remotesFolder:FindFirstChild("Omnitrix"),
+			remotesFolder and remotesFolder:FindFirstChild("Character") and remotesFolder.Character:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Omnitrix"),
+		}
+		for _, rem in ipairs(candidates) do
+			if rem then
+				if rem:IsA("RemoteEvent") then
+					pcall(function() rem:FireServer(alienName) end)
+					pcall(function() rem:FireServer(alienName:lower()) end)
+					pcall(function() rem:FireServer({Alien = alienName}) end)
+				elseif rem:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() rem:InvokeServer(alienName) end)
+						pcall(function() rem:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+			local n = obj.Name:lower()
+			if (n:find("transform") or n:find("omnitrix") or n:find("alien") or n:find("morph")) and not n:find("untransform") then
+				if obj:IsA("RemoteEvent") then
+					pcall(function() obj:FireServer(alienName) end)
+					pcall(function() obj:FireServer(alienName:lower()) end)
+					pcall(function() obj:FireServer({Alien = alienName}) end)
+				elseif obj:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() obj:InvokeServer(alienName) end)
+						pcall(function() obj:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+
+	lastTransformedAlien = alienName
+	transformDoneForCurrent = true
+end
+
 local function triggerAlienTransform(alienName)
 	doTransform(alienName)
 end
 
 local function runUntransform()
 	lastTransformedAlien = nil
+	transformDoneForCurrent = false
 	pcall(function()
 		local localPlayer4 = Players.LocalPlayer
 		if type(f4) == "function" then
@@ -435,6 +641,7 @@ end
 
 player.CharacterAdded:Connect(function()
 	lastTransformedAlien = nil
+	transformDoneForCurrent = false
 end)
 
 local AllAliensList = {
@@ -448,7 +655,7 @@ local AllAliensList = {
 	"waterhazard", "armodrillo", "nrg", "clockwork",
 	"uswampfire", "uhumungosaur", "uechoecho", "ubigchill", "ucannonbolt",
 	"uspidermonkey", "uwildmutt", "uwaybig", "umonsterosmosian",
-	"osmosian", "monsterosmosian", "masteredosmosian", "Mastermonsterosmosian",
+	"osmosian", "monsterosmosian", "masteredosmosian", "Mastermonsterosmosian", "aggressor",
 	"malware", "highbreed", "vilgax", "Wizard", "maltruant", "evilwaybig",
 }
 
@@ -1781,44 +1988,88 @@ local raidTab = createTab("Auto Raid", 2)
 local skillTab = createTab("Auto Skill", 3)
 
 local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local player = Players.LocalPlayer
 
-cfg.AutoSkill = cfg.AutoSkill == true
-cfg.SkillZ = cfg.SkillZ == true
-cfg.SkillX = cfg.SkillX == true
-cfg.SkillC = cfg.SkillC == true
-cfg.SkillV = cfg.SkillV == true
-cfg.SkillF = cfg.SkillF == true
+local CONFIG_PATH = "OmniX_CustomUI_Config.json"
+cfg = cfg or {}
+
+local function loadSkillCfg()
+	pcall(function()
+		if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_PATH) then
+			local decoded = HttpService:JSONDecode(readfile(CONFIG_PATH))
+			if type(decoded) == "table" then
+				for k, v in pairs(decoded) do
+					cfg[k] = v
+				end
+			end
+		end
+	end)
+	cfg.AutoSkill = cfg.AutoSkill == true
+	cfg.SkillZ = cfg.SkillZ == true
+	cfg.SkillX = cfg.SkillX == true
+	cfg.SkillC = cfg.SkillC == true
+	cfg.SkillV = cfg.SkillV == true
+	cfg.SkillF = cfg.SkillF == true
+end
+
+local function saveSkillCfg()
+	pcall(function()
+		if type(writefile) == "function" then
+			local out = {}
+			if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_PATH) then
+				local ok, old = pcall(function()
+					return HttpService:JSONDecode(readfile(CONFIG_PATH))
+				end)
+				if ok and type(old) == "table" then
+					out = old
+				end
+			end
+			out.AutoSkill = cfg.AutoSkill == true
+			out.SkillZ = cfg.SkillZ == true
+			out.SkillX = cfg.SkillX == true
+			out.SkillC = cfg.SkillC == true
+			out.SkillV = cfg.SkillV == true
+			out.SkillF = cfg.SkillF == true
+			writefile(CONFIG_PATH, HttpService:JSONEncode(out))
+		end
+	end)
+	if type(saveConfig) == "function" then
+		pcall(saveConfig)
+	end
+end
+
+loadSkillCfg()
 
 createToggle(skillTab, "Auto Skill (Bật/Tắt)", cfg.AutoSkill, function(state)
 	cfg.AutoSkill = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 createToggle(skillTab, "Dùng Skill Z", cfg.SkillZ, function(state)
 	cfg.SkillZ = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 createToggle(skillTab, "Dùng Skill X", cfg.SkillX, function(state)
 	cfg.SkillX = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 createToggle(skillTab, "Dùng Skill C", cfg.SkillC, function(state)
 	cfg.SkillC = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 createToggle(skillTab, "Dùng Skill V", cfg.SkillV, function(state)
 	cfg.SkillV = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 createToggle(skillTab, "Dùng Skill F", cfg.SkillF, function(state)
 	cfg.SkillF = state
-	saveConfig()
+	saveSkillCfg()
 end)
 
 local skillConfigs = {
