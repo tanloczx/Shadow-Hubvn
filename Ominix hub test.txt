@@ -212,11 +212,158 @@ local function doTransform(alienName)
 	end)
 end
 
+local lastTransformAttempt = 0
+local lastTransformedAlien = nil
+
+local function isValidAlienName(alienName)
+	return alienName and alienName ~= "" and alienName ~= "None" and alienName ~= "Human"
+end
+
+local function isCharacterTransformed(char, alienName)
+	if not char or not isValidAlienName(alienName) then
+		return false
+	end
+
+	local target = tostring(alienName):lower()
+
+	for attrName, attrVal in pairs(char:GetAttributes()) do
+		local k = tostring(attrName):lower()
+		local v = tostring(attrVal):lower()
+		if v == target or (k:find("alien") or k:find("morph") or k:find("form") or k:find("omnitrix")) and v:find(target, 1, true) then
+			return true
+		end
+	end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		for attrName, attrVal in pairs(hum:GetAttributes()) do
+			local v = tostring(attrVal):lower()
+			if v == target or (tostring(attrName):lower():find("alien") and v:find(target, 1, true)) then
+				return true
+			end
+		end
+	end
+
+	for _, obj in ipairs(char:GetChildren()) do
+		local n = obj.Name:lower()
+		if n == target or n:find(target, 1, true) then
+			return true
+		end
+		if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("Accessory") then
+			for _, sub in ipairs(obj:GetDescendants()) do
+				local sn = sub.Name:lower()
+				if sn == target or sn:find(target, 1, true) then
+					return true
+				end
+			end
+		end
+	end
+
+	local pgui = player and player:FindFirstChild("PlayerGui")
+	if pgui then
+		for _, guiObj in ipairs(pgui:GetDescendants()) do
+			if guiObj:IsA("TextLabel") or guiObj:IsA("TextButton") then
+				local txt = tostring(guiObj.Text or ""):lower()
+				if txt == target then
+					return true
+				end
+			end
+		end
+	end
+
+	if lastTransformedAlien and tostring(lastTransformedAlien):lower() == target then
+		return true
+	end
+
+	return false
+end
+
+local function doTransform(alienName)
+	if not isValidAlienName(alienName) then return end
+
+	local char = player.Character
+	if isCharacterTransformed(char, alienName) then
+		return
+	end
+
+	if tick() - lastTransformAttempt < 1.2 then return end
+	lastTransformAttempt = tick()
+
+	if type(resolveTransformFn) == "function" then
+		local fn = resolveTransformFn()
+		if fn then
+			pcall(fn, alienName)
+		end
+	end
+
+	pcall(function()
+		local misc = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Misc")
+		if misc and misc:IsA("ModuleScript") then
+			local m = require(misc)
+			if m and m.ClassUtilites and m.ClassUtilites.Ominitrix then
+				for k, v in pairs(m.ClassUtilites.Ominitrix) do
+					if type(v) == "function" and tostring(k):lower():find("trans") then
+						pcall(v, player, alienName)
+						pcall(v, alienName)
+					end
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
+		local rfFolder = ReplicatedStorage:FindFirstChild("RemoteFunctions")
+		local candidates = {
+			remotesFolder and remotesFolder:FindFirstChild("Transform"),
+			remotesFolder and remotesFolder:FindFirstChild("Omnitrix"),
+			remotesFolder and remotesFolder:FindFirstChild("Character") and remotesFolder.Character:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Transform"),
+			rfFolder and rfFolder:FindFirstChild("Omnitrix"),
+		}
+		for _, rem in ipairs(candidates) do
+			if rem then
+				if rem:IsA("RemoteEvent") then
+					pcall(function() rem:FireServer(alienName) end)
+					pcall(function() rem:FireServer(alienName:lower()) end)
+					pcall(function() rem:FireServer({Alien = alienName}) end)
+				elseif rem:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() rem:InvokeServer(alienName) end)
+						pcall(function() rem:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+
+	pcall(function()
+		for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+			local n = obj.Name:lower()
+			if (n:find("transform") or n:find("omnitrix") or n:find("alien") or n:find("morph")) and not n:find("untransform") then
+				if obj:IsA("RemoteEvent") then
+					pcall(function() obj:FireServer(alienName) end)
+					pcall(function() obj:FireServer(alienName:lower()) end)
+					pcall(function() obj:FireServer({Alien = alienName}) end)
+				elseif obj:IsA("RemoteFunction") then
+					task.spawn(function()
+						pcall(function() obj:InvokeServer(alienName) end)
+						pcall(function() obj:InvokeServer(alienName:lower()) end)
+					end)
+				end
+			end
+		end
+	end)
+
+	lastTransformedAlien = alienName
+end
+
 local function triggerAlienTransform(alienName)
 	doTransform(alienName)
 end
 
 local function runUntransform()
+	lastTransformedAlien = nil
 	pcall(function()
 		local localPlayer4 = Players.LocalPlayer
 		if type(f4) == "function" then
@@ -285,6 +432,10 @@ local function runUntransform()
 		end)
 	end)
 end
+
+player.CharacterAdded:Connect(function()
+	lastTransformedAlien = nil
+end)
 
 local AllAliensList = {
 	"None",
@@ -1151,272 +1302,6 @@ RunService.Heartbeat:Connect(function()
 	end)
 end)
 
-local VirtualInputManager = game:GetService("VirtualInputManager")
-
-cfg.SelectedSkills = type(cfg.SelectedSkills) == "table" and cfg.SelectedSkills or {}
-cfg.AutoSkill = cfg.AutoSkill == true
-
-local skillList = {"Z", "X", "C", "V", "F"}
-local skillKeyMap = {
-	Z = Enum.KeyCode.Z,
-	X = Enum.KeyCode.X,
-	C = Enum.KeyCode.C,
-	V = Enum.KeyCode.V,
-	F = Enum.KeyCode.F,
-}
-
-local function isSkillSelected(skillName)
-	for _, s in ipairs(cfg.SelectedSkills) do
-		if s == skillName then
-			return true
-		end
-	end
-	return false
-end
-
-local function toggleSkillSelection(skillName)
-	for i, s in ipairs(cfg.SelectedSkills) do
-		if s == skillName then
-			table.remove(cfg.SelectedSkills, i)
-			return false
-		end
-	end
-	table.insert(cfg.SelectedSkills, skillName)
-	return true
-end
-
-local function getSelectedSkillsLabel()
-	if #cfg.SelectedSkills == 0 then
-		return "None"
-	end
-	local ordered = {}
-	for _, k in ipairs(skillList) do
-		if isSkillSelected(k) then
-			table.insert(ordered, k)
-		end
-	end
-	return table.concat(ordered, ", ")
-end
-
-local function castSingleSkill(skillName)
-	local keyCode = skillKeyMap[skillName]
-	if not keyCode then return end
-
-	pcall(function()
-		local char = player.Character
-		if char then
-			local tool = char:FindFirstChildOfClass("Tool")
-			if tool then
-				tool:Activate()
-			end
-		end
-	end)
-
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-		task.delay(0.06, function()
-			pcall(function()
-				VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
-			end)
-		end)
-	end)
-end
-
-local function createAutoSkillSection(parentContainer, layoutOrderStart)
-	local baseOrder = layoutOrderStart or 1
-
-	local dropHolder = Instance.new("Frame")
-	dropHolder.Name = "MultiSkillDropdownHolder"
-	dropHolder.Size = UDim2.new(1, 0, 0, 36)
-	dropHolder.BackgroundColor3 = Color3.fromRGB(22, 0, 0)
-	dropHolder.BorderSizePixel = 0
-	dropHolder.ClipsDescendants = true
-	dropHolder.LayoutOrder = baseOrder
-	dropHolder.Parent = parentContainer
-
-	local dropCorner = Instance.new("UICorner")
-	dropCorner.CornerRadius = UDim.new(0, 6)
-	dropCorner.Parent = dropHolder
-
-	local dropStroke = Instance.new("UIStroke")
-	dropStroke.Color = Color3.fromRGB(255, 0, 0)
-	dropStroke.Thickness = 1
-	dropStroke.Parent = dropHolder
-
-	local headerBtn = Instance.new("TextButton")
-	headerBtn.Name = "HeaderBtn"
-	headerBtn.Size = UDim2.new(1, 0, 0, 36)
-	headerBtn.BackgroundTransparency = 1
-	headerBtn.Text = ""
-	headerBtn.Parent = dropHolder
-
-	local headerTitle = Instance.new("TextLabel")
-	headerTitle.Size = UDim2.new(0.45, 0, 1, 0)
-	headerTitle.Position = UDim2.new(0, 10, 0, 0)
-	headerTitle.BackgroundTransparency = 1
-	headerTitle.Font = Enum.Font.GothamSemibold
-	headerTitle.TextSize = 13
-	headerTitle.TextColor3 = Color3.fromRGB(255, 255, 255)
-	headerTitle.TextXAlignment = Enum.TextXAlignment.Left
-	headerTitle.Text = "Chọn Skill (Multi)"
-	headerTitle.Parent = headerBtn
-
-	local headerValue = Instance.new("TextLabel")
-	headerValue.Size = UDim2.new(0.55, -16, 1, 0)
-	headerValue.Position = UDim2.new(0.45, 0, 0, 0)
-	headerValue.BackgroundTransparency = 1
-	headerValue.Font = Enum.Font.Gotham
-	headerValue.TextSize = 12
-	headerValue.TextColor3 = Color3.fromRGB(255, 90, 90)
-	headerValue.TextXAlignment = Enum.TextXAlignment.Right
-	headerValue.TextTruncate = Enum.TextTruncate.AtEnd
-	headerValue.Text = getSelectedSkillsLabel() .. "  ▼"
-	headerValue.Parent = headerBtn
-
-	local listFrame = Instance.new("Frame")
-	listFrame.Name = "OptionList"
-	listFrame.Size = UDim2.new(1, -12, 0, #skillList * 30)
-	listFrame.Position = UDim2.new(0, 6, 0, 38)
-	listFrame.BackgroundTransparency = 1
-	listFrame.Parent = dropHolder
-
-	local listLayout = Instance.new("UIListLayout")
-	listLayout.Padding = UDim.new(0, 4)
-	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-	listLayout.Parent = listFrame
-
-	local isOpen = false
-	local optionButtons = {}
-
-	local function refreshOptionVisuals()
-		headerValue.Text = getSelectedSkillsLabel() .. (isOpen and "  ▲" or "  ▼")
-		for _, skillName in ipairs(skillList) do
-			local btn = optionButtons[skillName]
-			if btn then
-				local active = isSkillSelected(skillName)
-				btn.BackgroundColor3 = active and Color3.fromRGB(130, 0, 0) or Color3.fromRGB(32, 5, 5)
-				btn.Text = (active and "✓  Skill " or "    Skill ") .. skillName
-			end
-		end
-	end
-
-	for idx, skillName in ipairs(skillList) do
-		local optBtn = Instance.new("TextButton")
-		optBtn.Name = "SkillOpt_" .. skillName
-		optBtn.Size = UDim2.new(1, 0, 0, 26)
-		optBtn.BackgroundColor3 = Color3.fromRGB(32, 5, 5)
-		optBtn.BorderSizePixel = 0
-		optBtn.Font = Enum.Font.GothamSemibold
-		optBtn.TextSize = 12
-		optBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-		optBtn.TextXAlignment = Enum.TextXAlignment.Left
-		optBtn.LayoutOrder = idx
-		optBtn.Parent = listFrame
-
-		local optPad = Instance.new("UIPadding")
-		optPad.PaddingLeft = UDim.new(0, 10)
-		optPad.Parent = optBtn
-
-		local optCorner = Instance.new("UICorner")
-		optCorner.CornerRadius = UDim.new(0, 5)
-		optCorner.Parent = optBtn
-
-		optBtn.MouseButton1Click:Connect(function()
-			toggleSkillSelection(skillName)
-			refreshOptionVisuals()
-			if type(saveConfig) == "function" then
-				pcall(saveConfig)
-			end
-		end)
-
-		optionButtons[skillName] = optBtn
-	end
-
-	headerBtn.MouseButton1Click:Connect(function()
-		isOpen = not isOpen
-		dropHolder.Size = isOpen and UDim2.new(1, 0, 0, 42 + (#skillList * 30)) or UDim2.new(1, 0, 0, 36)
-		refreshOptionVisuals()
-	end)
-
-	refreshOptionVisuals()
-
-	local toggleHolder = Instance.new("Frame")
-	toggleHolder.Name = "AutoSkillToggleHolder"
-	toggleHolder.Size = UDim2.new(1, 0, 0, 36)
-	toggleHolder.BackgroundColor3 = Color3.fromRGB(22, 0, 0)
-	toggleHolder.BorderSizePixel = 0
-	toggleHolder.LayoutOrder = baseOrder + 1
-	toggleHolder.Parent = parentContainer
-
-	local togCorner = Instance.new("UICorner")
-	togCorner.CornerRadius = UDim.new(0, 6)
-	togCorner.Parent = toggleHolder
-
-	local togStroke = Instance.new("UIStroke")
-	togStroke.Color = Color3.fromRGB(255, 0, 0)
-	togStroke.Thickness = 1
-	togStroke.Parent = toggleHolder
-
-	local togLabel = Instance.new("TextLabel")
-	togLabel.Size = UDim2.new(0.7, 0, 1, 0)
-	togLabel.Position = UDim2.new(0, 10, 0, 0)
-	togLabel.BackgroundTransparency = 1
-	togLabel.Font = Enum.Font.GothamSemibold
-	togLabel.TextSize = 13
-	togLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-	togLabel.TextXAlignment = Enum.TextXAlignment.Left
-	togLabel.Text = "Auto Skill"
-	togLabel.Parent = toggleHolder
-
-	local togBtn = Instance.new("TextButton")
-	togBtn.Name = "ToggleBtn"
-	togBtn.Size = UDim2.new(0, 56, 0, 22)
-	togBtn.Position = UDim2.new(1, -66, 0.5, -11)
-	togBtn.BorderSizePixel = 0
-	togBtn.Font = Enum.Font.GothamBold
-	togBtn.TextSize = 11
-	togBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	togBtn.Parent = toggleHolder
-
-	local btnCorner = Instance.new("UICorner")
-	btnCorner.CornerRadius = UDim.new(0, 5)
-	btnCorner.Parent = togBtn
-
-	local function refreshToggleVisual()
-		togBtn.BackgroundColor3 = cfg.AutoSkill and Color3.fromRGB(220, 0, 0) or Color3.fromRGB(55, 15, 15)
-		togBtn.Text = cfg.AutoSkill and "ON" or "OFF"
-	end
-
-	togBtn.MouseButton1Click:Connect(function()
-		cfg.AutoSkill = not cfg.AutoSkill
-		refreshToggleVisual()
-		if type(saveConfig) == "function" then
-			pcall(saveConfig)
-		end
-	end)
-
-	refreshToggleVisual()
-end
-
-task.spawn(function()
-	while true do
-		task.wait(0.25)
-		if cfg.AutoSkill and #cfg.SelectedSkills > 0 then
-			local char = player.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if hum and hum.Health > 0 then
-				for _, skillName in ipairs(skillList) do
-					if not cfg.AutoSkill then break end
-					if isSkillSelected(skillName) then
-						castSingleSkill(skillName)
-						task.wait(0.22)
-					end
-				end
-			end
-		end
-	end
-end)
-
 for _, name in ipairs({"OmniX_Custom_UI", "OmniX_Reopen_UI"}) do
 	local old = playerGui:FindFirstChild(name)
 	if old then old:Destroy() end
@@ -1894,6 +1779,111 @@ end
 local alienTab = createTab("Aliens Omnitrix", 1)
 local raidTab = createTab("Auto Raid", 2)
 local skillTab = createTab("Auto Skill", 3)
+
+local Players = game:GetService("Players")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local player = Players.LocalPlayer
+
+cfg.AutoSkill = cfg.AutoSkill == true
+cfg.SkillZ = cfg.SkillZ == true
+cfg.SkillX = cfg.SkillX == true
+cfg.SkillC = cfg.SkillC == true
+cfg.SkillV = cfg.SkillV == true
+cfg.SkillF = cfg.SkillF == true
+
+createToggle(skillTab, "Auto Skill (Bật/Tắt)", cfg.AutoSkill, function(state)
+	cfg.AutoSkill = state
+	saveConfig()
+end)
+
+createToggle(skillTab, "Dùng Skill Z", cfg.SkillZ, function(state)
+	cfg.SkillZ = state
+	saveConfig()
+end)
+
+createToggle(skillTab, "Dùng Skill X", cfg.SkillX, function(state)
+	cfg.SkillX = state
+	saveConfig()
+end)
+
+createToggle(skillTab, "Dùng Skill C", cfg.SkillC, function(state)
+	cfg.SkillC = state
+	saveConfig()
+end)
+
+createToggle(skillTab, "Dùng Skill V", cfg.SkillV, function(state)
+	cfg.SkillV = state
+	saveConfig()
+end)
+
+createToggle(skillTab, "Dùng Skill F", cfg.SkillF, function(state)
+	cfg.SkillF = state
+	saveConfig()
+end)
+
+local skillConfigs = {
+	{key = "SkillZ", code = Enum.KeyCode.Z, letter = "Z"},
+	{key = "SkillX", code = Enum.KeyCode.X, letter = "X"},
+	{key = "SkillC", code = Enum.KeyCode.C, letter = "C"},
+	{key = "SkillV", code = Enum.KeyCode.V, letter = "V"},
+	{key = "SkillF", code = Enum.KeyCode.F, letter = "F"},
+}
+
+local function triggerSkillAction(keyCode, letter)
+	pcall(function()
+		local char = player.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if tool then
+			tool:Activate()
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
+		task.delay(0.06, function()
+			pcall(function()
+				VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
+			end)
+		end)
+	end)
+
+	pcall(function()
+		local pgui = player:FindFirstChild("PlayerGui")
+		if not pgui then return end
+		for _, guiObj in ipairs(pgui:GetDescendants()) do
+			if (guiObj:IsA("TextButton") or guiObj:IsA("ImageButton")) and guiObj.Visible then
+				local n = guiObj.Name:upper()
+				local t = guiObj:IsA("TextButton") and guiObj.Text:upper() or ""
+				if n == letter or t == letter or n == "SKILL" .. letter or n:find("SKILL_" .. letter, 1, true) then
+					if type(firesignal) == "function" then
+						pcall(firesignal, guiObj.MouseButton1Click)
+						pcall(firesignal, guiObj.Activated)
+					end
+				end
+			end
+		end
+	end)
+end
+
+task.spawn(function()
+	while true do
+		task.wait(0.2)
+		if cfg.AutoSkill then
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum and hum.Health > 0 then
+				for _, item in ipairs(skillConfigs) do
+					if not cfg.AutoSkill then break end
+					if cfg[item.key] then
+						triggerSkillAction(item.code, item.letter)
+						task.wait(0.22)
+					end
+				end
+			end
+		end
+	end
+end)
+
 createDropdown(alienTab, "Chọn Alien biến hình", AllAliensList, cfg.SelectedAlien, function(chosen)
 	cfg.SelectedAlien = chosen
 	lastAppliedAlien = nil
@@ -1962,16 +1952,6 @@ createToggle(raidTab, "Sky Hide (Bay ẩn trên cao)", cfg.SkyHide, function(ena
 	else
 		disableSkyHide(true)
 	end
-end)
-
-createDropdown(skillTab, "Chọn Skill", {"Z", "X", "C", "V", "F"}, cfg.SelectedSkill or "Z", function(chosen)
-	cfg.SelectedSkill = chosen
-	saveConfig()
-end)
-
-createToggle(skillTab, "Auto Skill", cfg.AutoSkill, function(state)
-	cfg.AutoSkill = state
-	saveConfig()
 end)
 
 local function applyMinimized(state)
