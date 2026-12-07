@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local HttpService = game:GetService("HttpService")
@@ -12,7 +13,9 @@ local cfg = {
 	AutoBoss = false,
 	TargetMob = "All",
 	BehindDist = 6,
-	FlySpeed = 35,
+	TweenSpeed = 28,
+	PulseRun = 5.0,
+	PulsePause = 0.1,
 	AutoAttack = true,
 }
 
@@ -267,8 +270,8 @@ toggleStroke.Thickness = 1.6
 toggleStroke.Parent = toggleBtn
 
 local mainFrame = Instance.new("Frame")
-mainFrame.Size = UDim2.new(0, 350, 0, 275)
-mainFrame.Position = UDim2.new(0.5, -175, 0.5, -137)
+mainFrame.Size = UDim2.new(0, 350, 0, 280)
+mainFrame.Position = UDim2.new(0.5, -175, 0.5, -140)
 mainFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
 mainFrame.BorderSizePixel = 0
 mainFrame.Parent = screenGui
@@ -396,7 +399,7 @@ local function createToggle(parent, text, defaultVal, callback)
 	end)
 end
 
-local function createDropdown(parent, title, options, currentVal, callback)
+local function createSearchDropdown(parent, title, options, currentVal, callback)
 	local holder = Instance.new("Frame")
 	holder.Size = UDim2.new(1, -4, 0, 32)
 	holder.BackgroundColor3 = Color3.fromRGB(26, 20, 22)
@@ -422,9 +425,26 @@ local function createDropdown(parent, title, options, currentVal, callback)
 	headerBtn.TextXAlignment = Enum.TextXAlignment.Left
 	headerBtn.Parent = holder
 
+	local searchBox = Instance.new("TextBox")
+	searchBox.Size = UDim2.new(1, -8, 0, 24)
+	searchBox.Position = UDim2.new(0, 4, 0, 34)
+	searchBox.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+	searchBox.PlaceholderText = "Search tên Boss / Quái..."
+	searchBox.PlaceholderColor3 = Color3.fromRGB(150, 150, 160)
+	searchBox.Text = ""
+	searchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+	searchBox.Font = Enum.Font.GothamSemibold
+	searchBox.TextSize = 11
+	searchBox.ClearTextOnFocus = false
+	searchBox.Parent = holder
+
+	local sbc = Instance.new("UICorner")
+	sbc.CornerRadius = UDim.new(0, 4)
+	sbc.Parent = searchBox
+
 	local optFrame = Instance.new("ScrollingFrame")
-	optFrame.Size = UDim2.new(1, -8, 0, 110)
-	optFrame.Position = UDim2.new(0, 4, 0, 34)
+	optFrame.Size = UDim2.new(1, -8, 0, 102)
+	optFrame.Position = UDim2.new(0, 4, 0, 62)
 	optFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
 	optFrame.BorderSizePixel = 0
 	optFrame.ScrollBarThickness = 3
@@ -439,45 +459,56 @@ local function createDropdown(parent, title, options, currentVal, callback)
 
 	local opened = false
 	local selected = currentVal
+	local fullList = options or {"All"}
 
-	local function buildOptions(list)
+	local function renderFilteredOptions()
 		for _, child in ipairs(optFrame:GetChildren()) do
 			if child:IsA("TextButton") then
 				child:Destroy()
 			end
 		end
-		for _, opt in ipairs(list) do
-			local ob = Instance.new("TextButton")
-			ob.Size = UDim2.new(1, -4, 0, 24)
-			ob.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
-			ob.Text = "  " .. tostring(opt)
-			ob.TextColor3 = Color3.fromRGB(235, 235, 240)
-			ob.Font = Enum.Font.GothamSemibold
-			ob.TextSize = 11
-			ob.TextXAlignment = Enum.TextXAlignment.Left
-			ob.Parent = optFrame
+		local query = searchBox.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+		for _, opt in ipairs(fullList) do
+			local optStr = tostring(opt)
+			if query == "" or optStr:lower():find(query, 1, true) then
+				local ob = Instance.new("TextButton")
+				ob.Size = UDim2.new(1, -4, 0, 24)
+				ob.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+				ob.Text = "  " .. optStr
+				ob.TextColor3 = Color3.fromRGB(235, 235, 240)
+				ob.Font = Enum.Font.GothamSemibold
+				ob.TextSize = 11
+				ob.TextXAlignment = Enum.TextXAlignment.Left
+				ob.Parent = optFrame
 
-			local oc = Instance.new("UICorner")
-			oc.CornerRadius = UDim.new(0, 4)
-			oc.Parent = ob
+				local oc = Instance.new("UICorner")
+				oc.CornerRadius = UDim.new(0, 4)
+				oc.Parent = ob
 
-			ob.MouseButton1Click:Connect(function()
-				selected = opt
-				opened = false
-				holder.Size = UDim2.new(1, -4, 0, 32)
-				headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▼"
-				callback(selected)
-			end)
+				ob.MouseButton1Click:Connect(function()
+					selected = opt
+					opened = false
+					searchBox.Text = ""
+					holder.Size = UDim2.new(1, -4, 0, 32)
+					headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▼"
+					callback(selected)
+				end)
+			end
 		end
 	end
 
-	buildOptions(options)
+	renderFilteredOptions()
+
+	searchBox:GetPropertyChangedSignal("Text"):Connect(function()
+		renderFilteredOptions()
+	end)
 
 	headerBtn.MouseButton1Click:Connect(function()
 		opened = not opened
 		if opened then
-			holder.Size = UDim2.new(1, -4, 0, 148)
+			holder.Size = UDim2.new(1, -4, 0, 168)
 			headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▲"
+			renderFilteredOptions()
 		else
 			holder.Size = UDim2.new(1, -4, 0, 32)
 			headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▼"
@@ -486,7 +517,8 @@ local function createDropdown(parent, title, options, currentVal, callback)
 
 	return {
 		SetOptions = function(newList)
-			buildOptions(newList)
+			fullList = newList or {"All"}
+			renderFilteredOptions()
 		end,
 	}
 end
@@ -562,7 +594,7 @@ local function createSlider(parent, title, minVal, maxVal, defaultVal, callback)
 	end)
 end
 
-local mobDropdown = createDropdown(scroll, "Chọn Quái / Boss", {"All"}, cfg.TargetMob, function(chosen)
+local mobDropdown = createSearchDropdown(scroll, "Chọn Quái / Boss", {"All"}, cfg.TargetMob, function(chosen)
 	cfg.TargetMob = chosen
 	saveConfig()
 end)
@@ -595,7 +627,7 @@ createSlider(scroll, "Khoảng cách sau lưng Boss/Quái", 2, 25, cfg.BehindDis
 	saveConfig()
 end)
 
-createToggle(scroll, "Auto Boss / Quái (Bay chậm từng khúc)", cfg.AutoBoss, function(s)
+createToggle(scroll, "Auto Boss / Quái (Tween 5s / Nghỉ 0.1s)", cfg.AutoBoss, function(s)
 	cfg.AutoBoss = s
 	saveConfig()
 end)
@@ -605,35 +637,75 @@ createToggle(scroll, "Auto Đánh Thường (Remote + Tool)", cfg.AutoAttack, fu
 	saveConfig()
 end)
 
+local activeTween = nil
+
+local function cancelCurrentTween()
+	if activeTween then
+		pcall(function() activeTween:Cancel() end)
+		activeTween = nil
+	end
+end
+
 task.spawn(function()
 	while true do
-		task.wait(0.18)
-		if cfg.AutoBoss then
+		if not cfg.AutoBoss then
+			cancelCurrentTween()
+			task.wait(0.2)
+		else
 			local char = player.Character
 			local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 			local myHum = char and char:FindFirstChildOfClass("Humanoid")
-			if myHrp and myHum and myHum.Health > 0 then
+			if not myHrp or not myHum or myHum.Health <= 0 then
+				cancelCurrentTween()
+				task.wait(0.2)
+			else
 				local target = getNearestMob()
 				local anchor = target and getMobAnchor(target)
-				if anchor then
+				if not anchor then
+					cancelCurrentTween()
+					task.wait(0.2)
+				else
 					local behindPos = (anchor.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
 					local lookTarget = Vector3.new(anchor.Position.X, behindPos.Y, anchor.Position.Z)
-					local diff = behindPos - myHrp.Position
-					local dist = diff.Magnitude
+					local goalCFrame = CFrame.new(behindPos, lookTarget)
+					local dist = (myHrp.Position - behindPos).Magnitude
 
-					myHrp.AssemblyLinearVelocity = Vector3.zero
-					myHrp.AssemblyAngularVelocity = Vector3.zero
+					if dist > cfg.BehindDist + 2.5 then
+						local maxStepDist = cfg.TweenSpeed * cfg.PulseRun
+						local stepDist = math.min(dist, maxStepDist)
+						local stepPos = myHrp.Position + (behindPos - myHrp.Position).Unit * stepDist
+						local stepGoal = CFrame.new(stepPos, lookTarget)
+						local runTime = math.clamp(stepDist / cfg.TweenSpeed, 0.1, cfg.PulseRun)
 
-					if dist > 6 then
-						local step = math.min(6, dist)
-						local nextPos = myHrp.Position + diff.Unit * step
-						myHrp.CFrame = CFrame.new(nextPos, lookTarget)
-						task.wait(0.08)
+						cancelCurrentTween()
+						myHrp.AssemblyLinearVelocity = Vector3.zero
+						activeTween = TweenService:Create(
+							myHrp,
+							TweenInfo.new(runTime, Enum.EasingStyle.Linear),
+							{CFrame = stepGoal}
+						)
+						activeTween:Play()
+
+						local elapsed = 0
+						while elapsed < runTime and cfg.AutoBoss do
+							task.wait(0.05)
+							elapsed += 0.05
+							if cfg.AutoAttack then
+								doNormalAttack()
+							end
+						end
+
+						cancelCurrentTween()
+						myHrp.AssemblyLinearVelocity = Vector3.zero
+						task.wait(cfg.PulsePause)
 					else
-						myHrp.CFrame = CFrame.new(behindPos, lookTarget)
+						cancelCurrentTween()
+						myHrp.AssemblyLinearVelocity = Vector3.zero
+						myHrp.CFrame = goalCFrame
 						if cfg.AutoAttack then
 							doNormalAttack()
 						end
+						task.wait(0.1)
 					end
 				end
 			end
