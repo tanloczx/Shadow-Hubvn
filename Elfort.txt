@@ -1,0 +1,614 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local HttpService = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+local CONFIG_FILE = "ShadowHub_Exforge.json"
+
+local cfg = {
+	AutoBoss = false,
+	TargetMob = "All",
+	MoveMode = "Tween",
+	BehindDist = 6,
+	TweenSpeed = 160,
+	AutoAttack = true,
+}
+
+pcall(function()
+	if type(isfile) == "function" and type(readfile) == "function" and isfile(CONFIG_FILE) then
+		local data = HttpService:JSONDecode(readfile(CONFIG_FILE))
+		if type(data) == "table" then
+			for k, v in pairs(data) do
+				if cfg[k] ~= nil then
+					cfg[k] = v
+				end
+			end
+		end
+	end
+end)
+
+local function saveConfig()
+	pcall(function()
+		if type(writefile) == "function" then
+			writefile(CONFIG_FILE, HttpService:JSONEncode(cfg))
+		end
+	end)
+end
+
+local function normalizeMobName(rawName)
+	local s = tostring(rawName or "")
+	s = s:gsub("%s*%[.-%]%s*", "")
+	s = s:gsub("%s*%(.-%)%s*", "")
+	s = s:gsub("[_%-%s]*%d+$", "")
+	s = s:gsub("^%s+", ""):gsub("%s+$", "")
+	if s == "" then
+		s = tostring(rawName or "")
+	end
+	return s
+end
+
+local function isPlayerModel(model)
+	if not model then return true end
+	if Players:GetPlayerFromCharacter(model) then return true end
+	if Players:FindFirstChild(model.Name) then return true end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character == model or plr.Name == model.Name then
+			return true
+		end
+	end
+	return false
+end
+
+local function isValidMob(model)
+	if not model or not model:IsA("Model") then return false end
+	if isPlayerModel(model) then return false end
+
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+	if not hum or not hrp then return false end
+	if hum.Health <= 0 or hum.MaxHealth <= 0 then return false end
+
+	if model:FindFirstChildOfClass("ProximityPrompt") or model:FindFirstChildOfClass("Dialog") then
+		return false
+	end
+	for _, desc in ipairs(model:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") or desc:IsA("Dialog") then
+			return false
+		end
+	end
+
+	local lowerName = model.Name:lower()
+	if lowerName:find("shop") or lowerName:find("quest") or lowerName:find("merchant") or lowerName:find("trainer") or lowerName:find("dummy") then
+		return false
+	end
+
+	return true
+end
+
+local function getMobList()
+	local seen = {}
+	local list = {"All"}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
+			local m = obj.Parent
+			if isValidMob(m) then
+				local cleanName = normalizeMobName(m.Name)
+				if cleanName ~= "" and not seen[cleanName] then
+					seen[cleanName] = true
+					table.insert(list, cleanName)
+				end
+			end
+		end
+	end
+	table.sort(list, function(a, b)
+		if a == "All" then return true end
+		if b == "All" then return false end
+		return a < b
+	end)
+	return list
+end
+
+local function getNearestMob()
+	local char = player.Character
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return nil end
+
+	local bestMob = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
+			local m = obj.Parent
+			if isValidMob(m) then
+				local cleanName = normalizeMobName(m.Name)
+				if cfg.TargetMob == "All" or cleanName == cfg.TargetMob or m.Name == cfg.TargetMob then
+					local mHrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+					if mHrp then
+						local dist = (myHrp.Position - mHrp.Position).Magnitude
+						if dist < bestDist then
+							bestDist = dist
+							bestMob = m
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return bestMob
+end
+
+local function fireNormalAttackRemote()
+	pcall(function()
+		local char = player.Character
+		local tool = char and char:FindFirstChildOfClass("Tool")
+		if not tool then
+			local bp = player:FindFirstChild("Backpack")
+			local firstTool = bp and bp:FindFirstChildOfClass("Tool")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if firstTool and hum then
+				hum:EquipTool(firstTool)
+				tool = firstTool
+			end
+		end
+		if tool then
+			tool:Activate()
+		end
+	end)
+
+	pcall(function()
+		local packetRemote = ReplicatedStorage:FindFirstChild("Modules")
+			and ReplicatedStorage.Modules:FindFirstChild("Shared")
+			and ReplicatedStorage.Modules.Shared:FindFirstChild("Packages")
+			and ReplicatedStorage.Modules.Shared.Packages:FindFirstChild("Packet")
+			and ReplicatedStorage.Modules.Shared.Packages.Packet:FindFirstChild("RemoteEvent")
+		if packetRemote and packetRemote:IsA("RemoteEvent") then
+			packetRemote:FireServer()
+		end
+	end)
+
+	pcall(function()
+		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
+		task.delay(0.04, function()
+			pcall(function()
+				VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+			end)
+		end)
+	end)
+end
+
+local existingGui = game:GetService("CoreGui"):FindFirstChild("ShadowHub_Exforge")
+if existingGui then existingGui:Destroy() end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "ShadowHub_Exforge"
+screenGui.ResetOnSpawn = false
+pcall(function()
+	screenGui.Parent = game:GetService("CoreGui")
+end)
+if not screenGui.Parent then
+	screenGui.Parent = player:WaitForChild("PlayerGui")
+end
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 44, 0, 44)
+toggleBtn.Position = UDim2.new(0, 14, 0.5, -22)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+toggleBtn.Text = "SH"
+toggleBtn.TextColor3 = Color3.fromRGB(255, 45, 45)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 15
+toggleBtn.Parent = screenGui
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(1, 0)
+toggleCorner.Parent = toggleBtn
+
+local toggleStroke = Instance.new("UIStroke")
+toggleStroke.Color = Color3.fromRGB(220, 35, 35)
+toggleStroke.Thickness = 1.6
+toggleStroke.Parent = toggleBtn
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Size = UDim2.new(0, 350, 0, 300)
+mainFrame.Position = UDim2.new(0.5, -175, 0.5, -150)
+mainFrame.BackgroundColor3 = Color3.fromRGB(14, 14, 17)
+mainFrame.BorderSizePixel = 0
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(210, 30, 30)
+mainStroke.Thickness = 1.5
+mainStroke.Parent = mainFrame
+
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 34)
+topBar.BackgroundColor3 = Color3.fromRGB(22, 22, 27)
+topBar.BorderSizePixel = 0
+topBar.Parent = mainFrame
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 10)
+topCorner.Parent = topBar
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -20, 1, 0)
+titleLbl.Position = UDim2.new(0, 12, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "SHADOW HUB | EXFORGE"
+titleLbl.TextColor3 = Color3.fromRGB(255, 55, 55)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 14
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = topBar
+
+local dragging, dragInput, dragStart, startPos
+topBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = mainFrame.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+topBar.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+toggleBtn.MouseButton1Click:Connect(function()
+	mainFrame.Visible = not mainFrame.Visible
+end)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -16, 1, -44)
+scroll.Position = UDim2.new(0, 8, 0, 38)
+scroll.BackgroundTransparency = 1
+scroll.ScrollBarThickness = 3
+scroll.ScrollBarImageColor3 = Color3.fromRGB(220, 35, 35)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.Parent = mainFrame
+
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 6)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = scroll
+
+local function createToggle(parent, text, defaultVal, callback)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -4, 0, 32)
+	btn.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	btn.Parent = parent
+
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, 6)
+	c.Parent = btn
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -55, 1, 0)
+	lbl.Position = UDim2.new(0, 10, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = text
+	lbl.TextColor3 = Color3.fromRGB(235, 235, 240)
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = btn
+
+	local status = Instance.new("TextLabel")
+	status.Size = UDim2.new(0, 42, 0, 20)
+	status.Position = UDim2.new(1, -48, 0.5, -10)
+	status.Font = Enum.Font.GothamBold
+	status.TextSize = 11
+	status.Parent = btn
+
+	local sc = Instance.new("UICorner")
+	sc.CornerRadius = UDim.new(0, 5)
+	sc.Parent = status
+
+	local state = defaultVal == true
+	local function refresh()
+		status.Text = state and "ON" or "OFF"
+		status.BackgroundColor3 = state and Color3.fromRGB(210, 35, 35) or Color3.fromRGB(45, 45, 52)
+		status.TextColor3 = Color3.fromRGB(255, 255, 255)
+	end
+	refresh()
+
+	btn.MouseButton1Click:Connect(function()
+		state = not state
+		refresh()
+		callback(state)
+	end)
+end
+
+local function createDropdown(parent, title, options, currentVal, callback)
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.new(1, -4, 0, 32)
+	holder.BackgroundColor3 = Color3.fromRGB(26, 20, 22)
+	holder.ClipsDescendants = true
+	holder.Parent = parent
+
+	local hc = Instance.new("UICorner")
+	hc.CornerRadius = UDim.new(0, 6)
+	hc.Parent = holder
+
+	local hs = Instance.new("UIStroke")
+	hs.Color = Color3.fromRGB(190, 30, 30)
+	hs.Thickness = 1
+	hs.Parent = holder
+
+	local headerBtn = Instance.new("TextButton")
+	headerBtn.Size = UDim2.new(1, 0, 0, 32)
+	headerBtn.BackgroundTransparency = 1
+	headerBtn.Text = "  " .. title .. ": " .. tostring(currentVal) .. "  ▼"
+	headerBtn.TextColor3 = Color3.fromRGB(255, 90, 90)
+	headerBtn.Font = Enum.Font.GothamBold
+	headerBtn.TextSize = 12
+	headerBtn.TextXAlignment = Enum.TextXAlignment.Left
+	headerBtn.Parent = holder
+
+	local optFrame = Instance.new("ScrollingFrame")
+	optFrame.Size = UDim2.new(1, -8, 0, 110)
+	optFrame.Position = UDim2.new(0, 4, 0, 34)
+	optFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+	optFrame.BorderSizePixel = 0
+	optFrame.ScrollBarThickness = 3
+	optFrame.ScrollBarImageColor3 = Color3.fromRGB(220, 35, 35)
+	optFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	optFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+	optFrame.Parent = holder
+
+	local optLayout = Instance.new("UIListLayout")
+	optLayout.Padding = UDim.new(0, 3)
+	optLayout.Parent = optFrame
+
+	local opened = false
+	local selected = currentVal
+
+	local function buildOptions(list)
+		for _, child in ipairs(optFrame:GetChildren()) do
+			if child:IsA("TextButton") then
+				child:Destroy()
+			end
+		end
+		for _, opt in ipairs(list) do
+			local ob = Instance.new("TextButton")
+			ob.Size = UDim2.new(1, -4, 0, 24)
+			ob.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+			ob.Text = "  " .. tostring(opt)
+			ob.TextColor3 = Color3.fromRGB(235, 235, 240)
+			ob.Font = Enum.Font.GothamSemibold
+			ob.TextSize = 11
+			ob.TextXAlignment = Enum.TextXAlignment.Left
+			ob.Parent = optFrame
+
+			local oc = Instance.new("UICorner")
+			oc.CornerRadius = UDim.new(0, 4)
+			oc.Parent = ob
+
+			ob.MouseButton1Click:Connect(function()
+				selected = opt
+				opened = false
+				holder.Size = UDim2.new(1, -4, 0, 32)
+				headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▼"
+				callback(selected)
+			end)
+		end
+	end
+
+	buildOptions(options)
+
+	headerBtn.MouseButton1Click:Connect(function()
+		opened = not opened
+		if opened then
+			holder.Size = UDim2.new(1, -4, 0, 148)
+			headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▲"
+		else
+			holder.Size = UDim2.new(1, -4, 0, 32)
+			headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. "  ▼"
+		end
+	end)
+
+	return {
+		SetOptions = function(newList)
+			buildOptions(newList)
+		end,
+		SetValue = function(val)
+			selected = val
+			headerBtn.Text = "  " .. title .. ": " .. tostring(selected) .. (opened and "  ▲" or "  ▼")
+		end
+	}
+end
+
+local function createSlider(parent, title, minVal, maxVal, defaultVal, callback)
+	local box = Instance.new("Frame")
+	box.Size = UDim2.new(1, -4, 0, 46)
+	box.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+	box.Parent = parent
+
+	local bc = Instance.new("UICorner")
+	bc.CornerRadius = UDim.new(0, 6)
+	bc.Parent = box
+
+	local val = math.clamp(tonumber(defaultVal) or minVal, minVal, maxVal)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -20, 0, 20)
+	lbl.Position = UDim2.new(0, 10, 0, 4)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = title .. ": " .. tostring(val) .. " studs"
+	lbl.TextColor3 = Color3.fromRGB(235, 235, 240)
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = box
+
+	local barBg = Instance.new("Frame")
+	barBg.Size = UDim2.new(1, -20, 0, 10)
+	barBg.Position = UDim2.new(0, 10, 0, 28)
+	barBg.BackgroundColor3 = Color3.fromRGB(45, 45, 54)
+	barBg.BorderSizePixel = 0
+	barBg.Parent = box
+
+	local bgc = Instance.new("UICorner")
+	bgc.CornerRadius = UDim.new(1, 0)
+	bgc.Parent = barBg
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.new((val - minVal) / (maxVal - minVal), 0, 1, 0)
+	fill.BackgroundColor3 = Color3.fromRGB(220, 35, 35)
+	fill.BorderSizePixel = 0
+	fill.Parent = barBg
+
+	local fc = Instance.new("UICorner")
+	fc.CornerRadius = UDim.new(1, 0)
+	fc.Parent = fill
+
+	local sliding = false
+	local function updateFromX(xPos)
+		local rel = math.clamp((xPos - barBg.AbsolutePosition.X) / barBg.AbsoluteSize.X, 0, 1)
+		val = math.floor(minVal + (maxVal - minVal) * rel + 0.5)
+		fill.Size = UDim2.new((val - minVal) / (maxVal - minVal), 0, 1, 0)
+		lbl.Text = title .. ": " .. tostring(val) .. " studs"
+		callback(val)
+	end
+
+	barBg.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = true
+			updateFromX(input.Position.X)
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if sliding and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromX(input.Position.X)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			sliding = false
+		end
+	end)
+end
+
+local mobDropdown = createDropdown(scroll, "Chọn Quái / Boss", getMobList(), cfg.TargetMob, function(chosen)
+	cfg.TargetMob = chosen
+	saveConfig()
+end)
+
+local refreshBtn = Instance.new("TextButton")
+refreshBtn.Size = UDim2.new(1, -4, 0, 28)
+refreshBtn.BackgroundColor3 = Color3.fromRGB(34, 20, 22)
+refreshBtn.Text = "Làm mới danh sách Quái / Boss"
+refreshBtn.TextColor3 = Color3.fromRGB(255, 110, 110)
+refreshBtn.Font = Enum.Font.GothamBold
+refreshBtn.TextSize = 11
+refreshBtn.Parent = scroll
+
+local rfc = Instance.new("UICorner")
+rfc.CornerRadius = UDim.new(0, 6)
+rfc.Parent = refreshBtn
+
+refreshBtn.MouseButton1Click:Connect(function()
+	local newList = getMobList()
+	mobDropdown.SetOptions(newList)
+end)
+
+createDropdown(scroll, "Kiểu di chuyển", {"TP", "Tween"}, cfg.MoveMode, function(chosen)
+	cfg.MoveMode = chosen
+	saveConfig()
+end)
+
+createSlider(scroll, "Khoảng cách sau lưng Boss/Quái", 2, 25, cfg.BehindDist, function(v)
+	cfg.BehindDist = v
+	saveConfig()
+end)
+
+createToggle(scroll, "Auto Boss / Quái", cfg.AutoBoss, function(s)
+	cfg.AutoBoss = s
+	saveConfig()
+end)
+
+createToggle(scroll, "Auto Đánh Thường (Remote)", cfg.AutoAttack, function(s)
+	cfg.AutoAttack = s
+	saveConfig()
+end)
+
+local activeTween = nil
+
+RunService.Heartbeat:Connect(function()
+	if not cfg.AutoBoss then
+		if activeTween then
+			pcall(function() activeTween:Cancel() end)
+			activeTween = nil
+		end
+		return
+	end
+
+	local char = player.Character
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+	local myHum = char and char:FindFirstChildOfClass("Humanoid")
+	if not myHrp or not myHum or myHum.Health <= 0 then return end
+
+	local target = getNearestMob()
+	if not target then return end
+
+	local tHrp = target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart
+	if not tHrp then return end
+
+	local behindPos = (tHrp.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
+	local lookAtTarget = CFrame.new(behindPos, Vector3.new(tHrp.Position.X, behindPos.Y, tHrp.Position.Z))
+	local dist = (myHrp.Position - behindPos).Magnitude
+
+	myHrp.AssemblyLinearVelocity = Vector3.zero
+
+	if cfg.MoveMode == "TP" or dist <= cfg.BehindDist + 6 then
+		if activeTween then
+			pcall(function() activeTween:Cancel() end)
+			activeTween = nil
+		end
+		myHrp.CFrame = lookAtTarget
+	elseif cfg.MoveMode == "Tween" then
+		local duration = math.max(0.05, dist / cfg.TweenSpeed)
+		if activeTween then
+			pcall(function() activeTween:Cancel() end)
+		end
+		activeTween = TweenService:Create(myHrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), {CFrame = lookAtTarget})
+		activeTween:Play()
+	end
+end)
+
+task.spawn(function()
+	while true do
+		task.wait(0.14)
+		if cfg.AutoBoss and cfg.AutoAttack then
+			local target = getNearestMob()
+			if target then
+				fireNormalAttackRemote()
+			end
+		end
+	end
+end)
