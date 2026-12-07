@@ -1,7 +1,6 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local VirtualInputManager = game:GetService("VirtualInputManager")
 local HttpService = game:GetService("HttpService")
@@ -13,7 +12,8 @@ local cfg = {
 	AutoBoss = false,
 	TargetMob = "All",
 	BehindDist = 6,
-	TweenSpeed = 30,
+	StepDist = 14,
+	StepPause = 0.22,
 	AutoAttack = true,
 }
 
@@ -30,8 +30,6 @@ pcall(function()
 	end
 end)
 
-cfg.TweenSpeed = 30
-
 local function saveConfig()
 	pcall(function()
 		if type(writefile) == "function" then
@@ -43,22 +41,6 @@ end
 pcall(function()
 	for _, conn in ipairs(getconnections(player.Idled)) do
 		pcall(function() conn:Disable() end)
-	end
-end)
-
-pcall(function()
-	if type(hookmetamethod) == "function" then
-		local oldNamecall
-		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
-			local method = getnamecallmethod and getnamecallmethod() or ""
-			if self == player and (method == "Kick" or method == "kick") then
-				return nil
-			end
-			if type(method) == "string" and (method:lower():find("kick") or method:lower():find("ban")) then
-				return nil
-			end
-			return oldNamecall(self, ...)
-		end)
 	end
 end)
 
@@ -95,9 +77,9 @@ local function getMobAnchor(model)
 	if not model:IsA("Model") then return nil end
 	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
 	if hrp and hrp:IsA("BasePart") then return hrp end
-	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("BasePart") then
-			return desc
+	for _, obj in ipairs(model:GetChildren()) do
+		if obj:IsA("BasePart") then
+			return obj
 		end
 	end
 	return nil
@@ -115,58 +97,52 @@ local function isValidMob(model)
 		return false
 	end
 
-	if model:IsA("Model") then
-		for _, desc in ipairs(model:GetDescendants()) do
-			if desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") or desc:IsA("Dialog") then
-				return false
-			end
-		end
-	end
-
 	local lowerName = model.Name:lower()
-	if lowerName:find("shop") or lowerName:find("quest") or lowerName:find("merchant") or lowerName:find("trainer") or lowerName:find("dummy") or lowerName:find("zone") or lowerName:find("map") or lowerName:find("pin_") or lowerName:find("guild") then
+	if lowerName:find("shop") or lowerName:find("quest") or lowerName:find("merchant") or lowerName:find("trainer") or lowerName:find("dummy") or lowerName:find("zone") or lowerName:find("map") or lowerName:find("pin_") or lowerName:find("guild") or lowerName:find("atmosphere") or lowerName:find("cave") then
 		return false
 	end
 
 	return true
 end
 
-local function collectMobContainers()
-	local containers = {Workspace}
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("Folder") and obj.Name:lower():find("mob") then
-			table.insert(containers, obj)
-		end
-	end
-	return containers
-end
-
 local cachedMobs = {}
 local lastMobScan = 0
 
 local function scanValidMobs()
-	if tick() - lastMobScan < 1.2 and #cachedMobs > 0 then
+	if tick() - lastMobScan < 2.2 and #cachedMobs > 0 then
 		return cachedMobs
 	end
 	lastMobScan = tick()
 	local seenObj = {}
 	local found = {}
 
-	local containers = collectMobContainers()
-	for _, root in ipairs(containers) do
-		for _, obj in ipairs(root:GetDescendants()) do
-			local candidate = nil
-			if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
-				candidate = obj.Parent
-			elseif obj:IsA("Model") and (obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:GetAttribute("Health") or obj:GetAttribute("HP") or obj:GetAttribute("Mob") or obj:GetAttribute("Enemy") or tostring(obj:GetAttribute("StreamK2411p") or "") ~= "") then
-				candidate = obj
-			elseif root ~= Workspace and (obj:IsA("Model") or obj:IsA("BasePart")) then
-				candidate = obj
+	local mobsFolder = Workspace:FindFirstChild("Mobs")
+	if mobsFolder then
+		for _, obj in ipairs(mobsFolder:GetChildren()) do
+			if not seenObj[obj] and isValidMob(obj) then
+				seenObj[obj] = true
+				table.insert(found, obj)
 			end
+		end
+	end
 
-			if candidate and not seenObj[candidate] and isValidMob(candidate) then
-				seenObj[candidate] = true
-				table.insert(found, candidate)
+	for _, obj in ipairs(Workspace:GetChildren()) do
+		if obj ~= mobsFolder and not seenObj[obj] then
+			if obj:IsA("Model") and (obj:FindFirstChildOfClass("Humanoid") or obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart) then
+				if isValidMob(obj) then
+					seenObj[obj] = true
+					table.insert(found, obj)
+				end
+			elseif obj:IsA("Folder") then
+				local fn = obj.Name:lower()
+				if fn:find("mob") or fn:find("enemy") or fn:find("enemies") or fn:find("boss") or fn:find("monster") then
+					for _, sub in ipairs(obj:GetChildren()) do
+						if not seenObj[sub] and isValidMob(sub) then
+							seenObj[sub] = true
+							table.insert(found, sub)
+						end
+					end
+				end
 			end
 		end
 	end
@@ -225,13 +201,12 @@ local function getNearestMob()
 	return bestMob
 end
 
-local packetRemote = ReplicatedStorage:FindFirstChild("Modules")
-	and ReplicatedStorage.Modules:FindFirstChild("Shared")
-	and ReplicatedStorage.Modules.Shared:FindFirstChild("Packages")
-	and ReplicatedStorage.Modules.Shared.Packages:FindFirstChild("Packet")
-	and ReplicatedStorage.Modules.Shared.Packages.Packet:FindFirstChild("RemoteEvent")
+local lastAttackTick = 0
 
-local function fireNormalAttackRemote()
+local function doNormalAttack()
+	if tick() - lastAttackTick < 0.25 then return end
+	lastAttackTick = tick()
+
 	pcall(function()
 		local char = player.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -248,12 +223,6 @@ local function fireNormalAttackRemote()
 			tool:Activate()
 		end
 	end)
-
-	if packetRemote and packetRemote:IsA("RemoteEvent") then
-		pcall(function()
-			packetRemote:FireServer()
-		end)
-	end
 
 	pcall(function()
 		VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
@@ -621,33 +590,20 @@ createSlider(scroll, "Khoảng cách sau lưng Boss/Quái", 2, 25, cfg.BehindDis
 	saveConfig()
 end)
 
-createToggle(scroll, "Auto Boss / Quái (Tween 30)", cfg.AutoBoss, function(s)
+createToggle(scroll, "Auto Boss / Quái (Đi bộ từng chặng)", cfg.AutoBoss, function(s)
 	cfg.AutoBoss = s
 	saveConfig()
 end)
 
-createToggle(scroll, "Auto Đánh Thường (Remote)", cfg.AutoAttack, function(s)
+createToggle(scroll, "Auto Đánh Thường (Tool + Click)", cfg.AutoAttack, function(s)
 	cfg.AutoAttack = s
 	saveConfig()
 end)
 
-local activeTween = nil
-local lastTweenTargetPos = nil
-
-local function stopTween()
-	if activeTween then
-		pcall(function() activeTween:Cancel() end)
-		activeTween = nil
-	end
-	lastTweenTargetPos = nil
-end
-
 task.spawn(function()
 	while true do
-		task.wait(0.25)
-		if not cfg.AutoBoss then
-			stopTween()
-		else
+		task.wait(0.28)
+		if cfg.AutoBoss then
 			local char = player.Character
 			local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 			local myHum = char and char:FindFirstChildOfClass("Humanoid")
@@ -655,33 +611,21 @@ task.spawn(function()
 				local target = getNearestMob()
 				local anchor = target and getMobAnchor(target)
 				if anchor then
-					local behindPos = (anchor.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
-					local lookCFrame = CFrame.new(behindPos, Vector3.new(anchor.Position.X, behindPos.Y, anchor.Position.Z))
-					local dist = (myHrp.Position - behindPos).Magnitude
+					local finalPos = (anchor.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
+					local toTarget = finalPos - myHrp.Position
+					local dist = toTarget.Magnitude
 
 					if dist > cfg.BehindDist + 2.5 then
-						if not lastTweenTargetPos or (lastTweenTargetPos - behindPos).Magnitude > 3 then
-							stopTween()
-							lastTweenTargetPos = behindPos
-							local duration = math.clamp(dist / cfg.TweenSpeed, 0.25, 8)
-							activeTween = TweenService:Create(
-								myHrp,
-								TweenInfo.new(duration, Enum.EasingStyle.Linear),
-								{CFrame = lookCFrame}
-							)
-							activeTween:Play()
-						end
+						local stepLen = math.min(cfg.StepDist, dist)
+						local stepPos = myHrp.Position + toTarget.Unit * stepLen
+						myHum:MoveTo(stepPos)
+						task.wait(cfg.StepPause)
 					else
-						stopTween()
-						myHrp.AssemblyLinearVelocity = Vector3.zero
-						myHrp.CFrame = lookCFrame
+						myHum:MoveTo(finalPos)
+						if cfg.AutoAttack then
+							doNormalAttack()
+						end
 					end
-
-					if cfg.AutoAttack then
-						fireNormalAttackRemote()
-					end
-				else
-					stopTween()
 				end
 			end
 		end
