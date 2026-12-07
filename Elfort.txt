@@ -13,7 +13,7 @@ local cfg = {
 	AutoBoss = false,
 	TargetMob = "All",
 	BehindDist = 6,
-	TweenSpeed = 65,
+	TweenSpeed = 30,
 	AutoAttack = true,
 }
 
@@ -29,6 +29,8 @@ pcall(function()
 		end
 	end
 end)
+
+cfg.TweenSpeed = 30
 
 local function saveConfig()
 	pcall(function()
@@ -62,6 +64,9 @@ end)
 
 local function normalizeMobName(rawName)
 	local s = tostring(rawName or "")
+	s = s:gsub("^Boss%s+Hunt:%s*", "")
+	s = s:gsub("^Hunt%s+%d+%s+", "")
+	s = s:gsub("^Hunt:%s*", "")
 	s = s:gsub("%s*%[.-%]%s*", "")
 	s = s:gsub("%s*%(.-%)%s*", "")
 	s = s:gsub("[_%-%s]*%d+$", "")
@@ -84,27 +89,56 @@ local function isPlayerModel(model)
 	return false
 end
 
-local function isValidMob(model)
-	if not model or not model:IsA("Model") then return false end
-	if isPlayerModel(model) then return false end
-
-	local hum = model:FindFirstChildOfClass("Humanoid")
+local function getMobAnchor(model)
+	if not model then return nil end
+	if model:IsA("BasePart") then return model end
+	if not model:IsA("Model") then return nil end
 	local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-	if not hum or not hrp then return false end
-	if hum.Health <= 0 or hum.MaxHealth <= 0 then return false end
-
+	if hrp and hrp:IsA("BasePart") then return hrp end
 	for _, desc in ipairs(model:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") or desc:IsA("Dialog") then
-			return false
+		if desc:IsA("BasePart") then
+			return desc
+		end
+	end
+	return nil
+end
+
+local function isValidMob(model)
+	if not model or isPlayerModel(model) then return false end
+	if not model:IsA("Model") and not model:IsA("BasePart") then return false end
+
+	local anchor = getMobAnchor(model)
+	if not anchor then return false end
+
+	local hum = model:IsA("Model") and model:FindFirstChildOfClass("Humanoid") or nil
+	if hum and (hum.Health <= 0 or hum.MaxHealth <= 0) then
+		return false
+	end
+
+	if model:IsA("Model") then
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("ProximityPrompt") or desc:IsA("ClickDetector") or desc:IsA("Dialog") then
+				return false
+			end
 		end
 	end
 
 	local lowerName = model.Name:lower()
-	if lowerName:find("shop") or lowerName:find("quest") or lowerName:find("merchant") or lowerName:find("trainer") or lowerName:find("dummy") then
+	if lowerName:find("shop") or lowerName:find("quest") or lowerName:find("merchant") or lowerName:find("trainer") or lowerName:find("dummy") or lowerName:find("zone") or lowerName:find("map") or lowerName:find("pin_") or lowerName:find("guild") then
 		return false
 	end
 
 	return true
+end
+
+local function collectMobContainers()
+	local containers = {Workspace}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("Folder") and obj.Name:lower():find("mob") then
+			table.insert(containers, obj)
+		end
+	end
+	return containers
 end
 
 local cachedMobs = {}
@@ -115,15 +149,28 @@ local function scanValidMobs()
 		return cachedMobs
 	end
 	lastMobScan = tick()
+	local seenObj = {}
 	local found = {}
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
-			local m = obj.Parent
-			if isValidMob(m) then
-				table.insert(found, m)
+
+	local containers = collectMobContainers()
+	for _, root in ipairs(containers) do
+		for _, obj in ipairs(root:GetDescendants()) do
+			local candidate = nil
+			if obj:IsA("Humanoid") and obj.Parent and obj.Parent:IsA("Model") then
+				candidate = obj.Parent
+			elseif obj:IsA("Model") and (obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:GetAttribute("Health") or obj:GetAttribute("HP") or obj:GetAttribute("Mob") or obj:GetAttribute("Enemy") or tostring(obj:GetAttribute("StreamK2411p") or "") ~= "") then
+				candidate = obj
+			elseif root ~= Workspace and (obj:IsA("Model") or obj:IsA("BasePart")) then
+				candidate = obj
+			end
+
+			if candidate and not seenObj[candidate] and isValidMob(candidate) then
+				seenObj[candidate] = true
+				table.insert(found, candidate)
 			end
 		end
 	end
+
 	cachedMobs = found
 	return cachedMobs
 end
@@ -161,9 +208,9 @@ local function getNearestMob()
 		if isValidMob(m) then
 			local cleanName = normalizeMobName(m.Name)
 			if cfg.TargetMob == "All" or cleanName == cfg.TargetMob or m.Name == cfg.TargetMob then
-				local mHrp = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
-				if mHrp then
-					local dist = (myHrp.Position - mHrp.Position).Magnitude
+				local anchor = getMobAnchor(m)
+				if anchor then
+					local dist = (myHrp.Position - anchor.Position).Magnitude
 					if dist < bestDist then
 						bestDist = dist
 						bestMob = m
@@ -574,7 +621,7 @@ createSlider(scroll, "Khoảng cách sau lưng Boss/Quái", 2, 25, cfg.BehindDis
 	saveConfig()
 end)
 
-createToggle(scroll, "Auto Boss / Quái (Tween)", cfg.AutoBoss, function(s)
+createToggle(scroll, "Auto Boss / Quái (Tween 30)", cfg.AutoBoss, function(s)
 	cfg.AutoBoss = s
 	saveConfig()
 end)
@@ -606,17 +653,17 @@ task.spawn(function()
 			local myHum = char and char:FindFirstChildOfClass("Humanoid")
 			if myHrp and myHum and myHum.Health > 0 then
 				local target = getNearestMob()
-				local tHrp = target and (target:FindFirstChild("HumanoidRootPart") or target.PrimaryPart)
-				if tHrp then
-					local behindPos = (tHrp.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
-					local lookCFrame = CFrame.new(behindPos, Vector3.new(tHrp.Position.X, behindPos.Y, tHrp.Position.Z))
+				local anchor = target and getMobAnchor(target)
+				if anchor then
+					local behindPos = (anchor.CFrame * CFrame.new(0, 0, cfg.BehindDist)).Position
+					local lookCFrame = CFrame.new(behindPos, Vector3.new(anchor.Position.X, behindPos.Y, anchor.Position.Z))
 					local dist = (myHrp.Position - behindPos).Magnitude
 
 					if dist > cfg.BehindDist + 2.5 then
 						if not lastTweenTargetPos or (lastTweenTargetPos - behindPos).Magnitude > 3 then
 							stopTween()
 							lastTweenTargetPos = behindPos
-							local duration = math.clamp(dist / cfg.TweenSpeed, 0.15, 3.5)
+							local duration = math.clamp(dist / cfg.TweenSpeed, 0.25, 8)
 							activeTween = TweenService:Create(
 								myHrp,
 								TweenInfo.new(duration, Enum.EasingStyle.Linear),
