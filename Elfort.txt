@@ -15,9 +15,7 @@ local cfg = {
 	TargetMob = "All",
 	BehindDist = 6,
 	HeightOffset = 0,
-	TweenSpeed = 35,
-	PulseRun = 4.0,
-	PulsePause = 0.001,
+	TweenSpeed = 12,
 	AutoAttack = true,
 	AntiDie = false,
 	HealHpPercent = 35,
@@ -36,6 +34,8 @@ pcall(function()
 		end
 	end
 end)
+
+cfg.TweenSpeed = 12
 
 local function saveConfig()
 	pcall(function()
@@ -166,7 +166,14 @@ local function getMobList(force)
 	return list
 end
 
-local function getNearestMob()
+local function isSelectedBoss(model)
+	if not model or not isValidMob(model) then return false end
+	if cfg.TargetMob == "All" then return true end
+	local cleanName = normalizeMobName(model.Name)
+	return cleanName == cfg.TargetMob or model.Name == cfg.TargetMob
+end
+
+local function getNearestSelectedMob()
 	local char = player.Character
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not myHrp then return nil end
@@ -178,8 +185,7 @@ local function getNearestMob()
 	for i = #mobs, 1, -1 do
 		local m = mobs[i]
 		if isValidMob(m) then
-			local cleanName = normalizeMobName(m.Name)
-			if cfg.TargetMob == "All" or cleanName == cfg.TargetMob or m.Name == cfg.TargetMob then
+			if isSelectedBoss(m) then
 				local anchor = getMobAnchor(m)
 				if anchor then
 					local dist = (myHrp.Position - anchor.Position).Magnitude
@@ -726,12 +732,12 @@ createSlider(farmPage, "Độ cao / thấp so với Boss", -15, 25, cfg.HeightOf
 	saveConfig()
 end)
 
-createSlider(farmPage, "Tốc độ Tween nhanh/chậm", 12, 120, cfg.TweenSpeed, "spd", function(v)
+createSlider(farmPage, "Tốc độ Tween nhanh/chậm", 5, 120, cfg.TweenSpeed, "spd", function(v)
 	cfg.TweenSpeed = v
 	saveConfig()
 end)
 
-createToggle(farmPage, "Auto Boss / Quái (+ Noclip)", cfg.AutoBoss, function(s)
+createToggle(farmPage, "Auto Boss / Quái (Tween + Noclip)", cfg.AutoBoss, function(s)
 	cfg.AutoBoss = s
 	saveConfig()
 	if not cfg.AutoBoss and not isHealingRetreat then
@@ -798,56 +804,43 @@ task.spawn(function()
 			local safeGoal = CFrame.new(safePos, safePos + myHrp.CFrame.LookVector)
 			local distUp = (safePos - myHrp.Position).Magnitude
 			if distUp > 2 then
-				local dur = math.clamp(distUp / math.max(cfg.TweenSpeed, 20), 0.08, 3.0)
+				local dur = math.clamp(distUp / math.max(cfg.TweenSpeed, 12), 0.1, 4.0)
 				cancelCurrentTween()
 				myHrp.AssemblyLinearVelocity = Vector3.zero
 				activeTween = TweenService:Create(myHrp, TweenInfo.new(dur, Enum.EasingStyle.Linear), {CFrame = safeGoal})
 				activeTween:Play()
-				task.wait(math.min(dur, 0.25))
-				cancelCurrentTween()
+				task.wait(0.15)
 			else
+				cancelCurrentTween()
 				myHrp.AssemblyLinearVelocity = Vector3.zero
-				task.wait(0.08)
+				task.wait(0.1)
 			end
-			task.wait(cfg.PulsePause)
 		elseif cfg.AutoBoss then
 			if isHealingRetreat then
 				isHealingRetreat = false
 			end
 			applyNoclip(true)
 
-			local target = getNearestMob()
+			local target = getNearestSelectedMob()
 			local anchor = target and getMobAnchor(target)
-			if not anchor then
+			if not anchor or not isSelectedBoss(target) then
 				cancelCurrentTween()
-				task.wait(0.08)
+				task.wait(0.1)
 			else
 				local goalCFrame = computeBehindCFrame(anchor, cfg.BehindDist, cfg.HeightOffset)
 				local dist = (myHrp.Position - goalCFrame.Position).Magnitude
 
-				if dist > 2.2 then
-					local maxStepDist = cfg.TweenSpeed * cfg.PulseRun
-					local stepDist = math.min(dist, maxStepDist)
-					local stepPos = myHrp.Position + (goalCFrame.Position - myHrp.Position).Unit * stepDist
-					local stepGoal = CFrame.new(stepPos, Vector3.new(anchor.Position.X, stepPos.Y, anchor.Position.Z))
-					local runTime = math.clamp(stepDist / math.max(cfg.TweenSpeed, 1), 0.04, cfg.PulseRun)
-
+				if dist > 4.5 then
+					local duration = math.max(0.05, dist / math.max(cfg.TweenSpeed, 1))
 					cancelCurrentTween()
 					myHrp.AssemblyLinearVelocity = Vector3.zero
-					activeTween = TweenService:Create(myHrp, TweenInfo.new(runTime, Enum.EasingStyle.Linear), {CFrame = stepGoal})
+					activeTween = TweenService:Create(
+						myHrp,
+						TweenInfo.new(duration, Enum.EasingStyle.Linear),
+						{CFrame = goalCFrame}
+					)
 					activeTween:Play()
-
-					local t0 = os.clock()
-					while (os.clock() - t0) < math.min(runTime, 0.14) and cfg.AutoBoss do
-						if cfg.AutoAttack then
-							doNormalAttack()
-						end
-						task.wait(0.02)
-					end
-
-					cancelCurrentTween()
-					myHrp.AssemblyLinearVelocity = Vector3.zero
-					task.wait(cfg.PulsePause)
+					task.wait(0.12)
 				else
 					cancelCurrentTween()
 					myHrp.AssemblyLinearVelocity = Vector3.zero
@@ -855,7 +848,7 @@ task.spawn(function()
 					if cfg.AutoAttack then
 						doNormalAttack()
 					end
-					task.wait(cfg.PulsePause)
+					task.wait()
 				end
 			end
 		else
@@ -865,4 +858,4 @@ task.spawn(function()
 			task.wait(0.12)
 		end
 	end
-end) 
+end)
