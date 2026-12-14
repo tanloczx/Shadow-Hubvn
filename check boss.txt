@@ -1,0 +1,289 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+local SKE_RESPAWN_SECONDS = 45 * 60
+local BANDIT_RESPAWN_SECONDS = 0
+
+local function formatDuration(sec)
+	sec = math.max(0, math.floor(sec))
+	local h = math.floor(sec / 3600)
+	local m = math.floor((sec % 3600) / 60)
+	local s = sec % 60
+	if h > 0 then
+		return string.format("%dh%02dm%02ds", h, m, s)
+	elseif m > 0 then
+		return string.format("%dm%02ds", m, s)
+	end
+	return string.format("%ds", s)
+end
+
+local function isSkeletonKingName(name)
+	local n = tostring(name or ""):lower()
+	return n == "skeleton king" or n:match("^skeleton%s*king[_%s%-]*%d*$") ~= nil
+end
+
+local function isSkeletonKingAlive(model)
+	if not model or not model:IsA("Model") then return false end
+	if Players:GetPlayerFromCharacter(model) then return false end
+	if not isSkeletonKingName(model.Name) then return false end
+
+	if model:GetAttribute("AddonBossDead") == true then
+		return false
+	end
+
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and (hum.Health <= 0 or hum.MaxHealth <= 0) then
+		return false
+	end
+
+	local anchor = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
+	return anchor ~= nil
+end
+
+local function checkSkeletonKing()
+	local mobsFolder = Workspace:FindFirstChild("Mobs")
+	if mobsFolder then
+		for _, child in ipairs(mobsFolder:GetChildren()) do
+			if isSkeletonKingAlive(child) then
+				return true, child.Name
+			end
+		end
+		for _, desc in ipairs(mobsFolder:GetDescendants()) do
+			if desc:IsA("Model") and isSkeletonKingAlive(desc) then
+				return true, desc.Name
+			end
+		end
+	end
+
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("Model") and isSkeletonKingAlive(desc) then
+			return true, desc.Name
+		end
+	end
+
+	return false, "Skeleton King"
+end
+
+local function checkBandit()
+	local mobsFolder = Workspace:FindFirstChild("Mobs")
+	local pool = mobsFolder and mobsFolder:GetDescendants() or Workspace:GetDescendants()
+
+	for i = 1, #pool do
+		local obj = pool[i]
+		if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
+			if obj:GetAttribute("AddonBossDead") ~= true then
+				local hum = obj:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 and hum.MaxHealth > 0 then
+					local mName = obj.Name:lower()
+					local dName = tostring(obj.DisplayName or ""):lower()
+					if mName:find("bandit", 1, true) or dName:find("bandit", 1, true) then
+						local anchor = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+						if anchor then
+							return true, (obj.DisplayName ~= "" and obj.DisplayName) or obj.Name
+						end
+					end
+				end
+			end
+		end
+	end
+
+	return false, "Bandit"
+end
+
+local oldGui = game:GetService("CoreGui"):FindFirstChild("MiniBossCheck_SH")
+if oldGui then oldGui:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "MiniBossCheck_SH"
+gui.ResetOnSpawn = false
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 275, 0, 88)
+main.Position = UDim2.new(0, 14, 0.28, 0)
+main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+main.BorderSizePixel = 0
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 8)
+mainCorner.Parent = main
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(210, 35, 35)
+mainStroke.Thickness = 1.4
+mainStroke.Parent = main
+
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, 0, 0, 24)
+top.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+top.BorderSizePixel = 0
+top.Parent = main
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 8)
+topCorner.Parent = top
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -34, 1, 0)
+title.Position = UDim2.new(0, 8, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "CHECK BOSS | 45M TIMER"
+title.TextColor3 = Color3.fromRGB(255, 70, 70)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 11
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = top
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 20, 0, 18)
+closeBtn.Position = UDim2.new(1, -24, 0.5, -9)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200, 35, 35)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 11
+closeBtn.Parent = top
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 4)
+closeCorner.Parent = closeBtn
+
+local running = true
+closeBtn.MouseButton1Click:Connect(function()
+	running = false
+	gui:Destroy()
+end)
+
+local dragging, dragInput, dragStart, startPos
+top.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+top.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+local function makeRow(yPos, labelText)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -12, 0, 25)
+	row.Position = UDim2.new(0, 6, 0, yPos)
+	row.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+	row.BorderSizePixel = 0
+	row.Parent = main
+
+	local rc = Instance.new("UICorner")
+	rc.CornerRadius = UDim.new(0, 5)
+	rc.Parent = row
+
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.new(0, 12, 0, 12)
+	dot.Position = UDim2.new(0, 7, 0.5, -6)
+	dot.BackgroundColor3 = Color3.fromRGB(235, 45, 45)
+	dot.BorderSizePixel = 0
+	dot.Parent = row
+
+	local dc = Instance.new("UICorner")
+	dc.CornerRadius = UDim.new(1, 0)
+	dc.Parent = dot
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -26, 1, 0)
+	lbl.Position = UDim2.new(0, 24, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.fromRGB(235, 235, 240)
+	lbl.Font = Enum.Font.GothamSemibold
+	lbl.TextSize = 11
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextTruncate = Enum.TextTruncate.AtEnd
+	lbl.Parent = row
+
+	return dot, lbl
+end
+
+local dotSke, lblSke = makeRow(29, "Skeleton King")
+local dotBandit, lblBandit = makeRow(58, "Bandit")
+
+local COLOR_ALIVE = Color3.fromRGB(40, 230, 95)
+local COLOR_DEAD = Color3.fromRGB(235, 45, 45)
+
+local wasSkeAlive = false
+local skeLastDieClock = nil
+
+local wasBanditAlive = false
+local banditLastDieClock = nil
+
+local function formatBossStatus(baseName, isAlive, dieClock, respawnSec)
+	if isAlive then
+		return baseName .. " | Sống"
+	end
+	if dieClock then
+		local elapsed = os.clock() - dieClock
+		if respawnSec and respawnSec > 0 then
+			local left = respawnSec - elapsed
+			if left > 0 then
+				return baseName .. " | ~" .. formatDuration(left) .. " (die -" .. formatDuration(elapsed) .. ")"
+			end
+			return baseName .. " | Quá 45m (+" .. formatDuration(elapsed - respawnSec) .. ")"
+		end
+		return baseName .. " | Die -" .. formatDuration(elapsed)
+	end
+	return baseName .. " | Chưa ghi nhận die"
+end
+
+task.spawn(function()
+	while running and gui.Parent do
+		local skeAlive, skeRealName = checkSkeletonKing()
+		local banditAlive, banditName = checkBandit()
+		local now = os.clock()
+
+		if skeAlive then
+			wasSkeAlive = true
+			skeLastDieClock = nil
+		else
+			if wasSkeAlive and not skeLastDieClock then
+				skeLastDieClock = now
+			end
+			wasSkeAlive = false
+		end
+
+		if banditAlive then
+			wasBanditAlive = true
+			banditLastDieClock = nil
+		else
+			if wasBanditAlive and not banditLastDieClock then
+				banditLastDieClock = now
+			end
+			wasBanditAlive = false
+		end
+
+		dotSke.BackgroundColor3 = skeAlive and COLOR_ALIVE or COLOR_DEAD
+		local skeDisplay = skeAlive and skeRealName or "Skeleton King"
+		lblSke.Text = formatBossStatus(skeDisplay, skeAlive, skeLastDieClock, SKE_RESPAWN_SECONDS)
+
+		local bTitle = banditAlive and banditName or "Bandit"
+		dotBandit.BackgroundColor3 = banditAlive and COLOR_ALIVE or COLOR_DEAD
+		lblBandit.Text = formatBossStatus(bTitle, banditAlive, banditLastDieClock, BANDIT_RESPAWN_SECONDS)
+
+		task.wait(0.5)
+	end
+end)
