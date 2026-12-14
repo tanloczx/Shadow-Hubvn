@@ -6,6 +6,7 @@ local player = Players.LocalPlayer
 
 local SKE_RESPAWN_SECONDS = 45 * 60
 local BANDIT_RESPAWN_SECONDS = 0
+local AUTO_REFRESH_INTERVAL = 60
 
 local function formatDuration(sec)
 	sec = math.max(0, math.floor(sec))
@@ -22,74 +23,61 @@ end
 
 local function isSkeletonKingName(name)
 	local n = tostring(name or ""):lower()
+	if n:find("clone", 1, true) then return false end
 	return n == "skeleton king" or n:match("^skeleton%s*king[_%s%-]*%d*$") ~= nil
 end
 
-local function isSkeletonKingAlive(model)
+local function isValidSpawnedSkeletonKing(model)
 	if not model or not model:IsA("Model") then return false end
 	if Players:GetPlayerFromCharacter(model) then return false end
 	if not isSkeletonKingName(model.Name) then return false end
+
+	local parentName = model.Parent and model.Parent.Name:lower() or ""
+	if parentName == "hunterslogmodels" or parentName == "bonegrave" or parentName == "bestiary" or parentName == "bestiaryclaims" then
+		return false
+	end
 
 	if model:GetAttribute("AddonBossDead") == true then
 		return false
 	end
 
 	local hum = model:FindFirstChildOfClass("Humanoid")
-	if hum and (hum.Health <= 0 or hum.MaxHealth <= 0) then
+	if hum and hum.MaxHealth > 0 and hum.Health <= 0 then
 		return false
 	end
 
-	local anchor = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart", true)
-	return anchor ~= nil
+	return true
 end
 
-local function checkSkeletonKing()
-	local mobsFolder = Workspace:FindFirstChild("Mobs")
-	if mobsFolder then
-		for _, child in ipairs(mobsFolder:GetChildren()) do
-			if isSkeletonKingAlive(child) then
-				return true, child.Name
-			end
-		end
-		for _, desc in ipairs(mobsFolder:GetDescendants()) do
-			if desc:IsA("Model") and isSkeletonKingAlive(desc) then
-				return true, desc.Name
-			end
-		end
-	end
-
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("Model") and isSkeletonKingAlive(desc) then
+local function checkSkeletonKing(pool)
+	local list = pool or Workspace:GetDescendants()
+	for i = 1, #list do
+		local desc = list[i]
+		if desc:IsA("Model") and isValidSpawnedSkeletonKing(desc) then
 			return true, desc.Name
 		end
 	end
-
 	return false, "Skeleton King"
 end
 
-local function checkBandit()
-	local mobsFolder = Workspace:FindFirstChild("Mobs")
-	local pool = mobsFolder and mobsFolder:GetDescendants() or Workspace:GetDescendants()
-
-	for i = 1, #pool do
-		local obj = pool[i]
+local function checkBandit(pool)
+	local list = pool or Workspace:GetDescendants()
+	for i = 1, #list do
+		local obj = list[i]
 		if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
-			if obj:GetAttribute("AddonBossDead") ~= true then
+			local parentName = obj.Parent and obj.Parent.Name:lower() or ""
+			if parentName ~= "hunterslogmodels" and obj:GetAttribute("AddonBossDead") ~= true then
 				local hum = obj:FindFirstChildOfClass("Humanoid")
-				if hum and hum.Health > 0 and hum.MaxHealth > 0 then
+				if hum and (hum.MaxHealth <= 0 or hum.Health > 0) then
 					local mName = obj.Name:lower()
 					local dName = tostring(obj.DisplayName or ""):lower()
 					if mName:find("bandit", 1, true) or dName:find("bandit", 1, true) then
-						local anchor = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
-						if anchor then
-							return true, (obj.DisplayName ~= "" and obj.DisplayName) or obj.Name
-						end
+						return true, (obj.DisplayName ~= "" and obj.DisplayName) or obj.Name
 					end
 				end
 			end
 		end
 	end
-
 	return false, "Bandit"
 end
 
@@ -103,7 +91,7 @@ pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 275, 0, 88)
+main.Size = UDim2.new(0, 285, 0, 88)
 main.Position = UDim2.new(0, 14, 0.28, 0)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0
@@ -132,7 +120,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "CHECK BOSS | 45M TIMER"
+title.Text = "CHECK BOSS | AUTO 60S"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -232,6 +220,14 @@ local skeLastDieClock = nil
 local wasBanditAlive = false
 local banditLastDieClock = nil
 
+local lastAutoRefreshClock = os.clock()
+local cachedPool = nil
+
+local function refreshScanPool()
+	cachedPool = Workspace:GetDescendants()
+	lastAutoRefreshClock = os.clock()
+end
+
 local function formatBossStatus(baseName, isAlive, dieClock, respawnSec)
 	if isAlive then
 		return baseName .. " | Sống"
@@ -250,11 +246,27 @@ local function formatBossStatus(baseName, isAlive, dieClock, respawnSec)
 	return baseName .. " | Chưa ghi nhận die"
 end
 
+refreshScanPool()
+
 task.spawn(function()
 	while running and gui.Parent do
-		local skeAlive, skeRealName = checkSkeletonKing()
-		local banditAlive, banditName = checkBandit()
 		local now = os.clock()
+
+		if not cachedPool or (now - lastAutoRefreshClock) >= AUTO_REFRESH_INTERVAL then
+			refreshScanPool()
+		end
+
+		local leftRefresh = math.max(0, math.ceil(AUTO_REFRESH_INTERVAL - (now - lastAutoRefreshClock)))
+		title.Text = "CHECK BOSS | RF " .. tostring(leftRefresh) .. "S"
+
+		local skeAlive, skeRealName = checkSkeletonKing(cachedPool)
+		local banditAlive, banditName = checkBandit(cachedPool)
+
+		if not skeAlive and leftRefresh <= 1 then
+			refreshScanPool()
+			skeAlive, skeRealName = checkSkeletonKing(cachedPool)
+			banditAlive, banditName = checkBandit(cachedPool)
+		end
 
 		if skeAlive then
 			wasSkeAlive = true
@@ -284,6 +296,6 @@ task.spawn(function()
 		dotBandit.BackgroundColor3 = banditAlive and COLOR_ALIVE or COLOR_DEAD
 		lblBandit.Text = formatBossStatus(bTitle, banditAlive, banditLastDieClock, BANDIT_RESPAWN_SECONDS)
 
-		task.wait(0.5)
+		task.wait(0.8)
 	end
 end)
