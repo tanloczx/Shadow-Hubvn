@@ -49,10 +49,8 @@ local function isValidSpawnedSkeletonKing(model)
 	return true
 end
 
-local function checkSkeletonKing(pool)
-	local list = pool or Workspace:GetDescendants()
-	for i = 1, #list do
-		local desc = list[i]
+local function checkSkeletonKing()
+	for _, desc in ipairs(Workspace:GetDescendants()) do
 		if desc:IsA("Model") and isValidSpawnedSkeletonKing(desc) then
 			return true, desc.Name
 		end
@@ -60,10 +58,8 @@ local function checkSkeletonKing(pool)
 	return false, "Skeleton King"
 end
 
-local function checkBandit(pool)
-	local list = pool or Workspace:GetDescendants()
-	for i = 1, #list do
-		local obj = list[i]
+local function checkBandit()
+	for _, obj in ipairs(Workspace:GetDescendants()) do
 		if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
 			local parentName = obj.Parent and obj.Parent.Name:lower() or ""
 			if parentName ~= "hunterslogmodels" and obj:GetAttribute("AddonBossDead") ~= true then
@@ -120,7 +116,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "CHECK BOSS | AUTO 60S"
+title.Text = "CHECK BOSS | RF 60S"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -221,12 +217,6 @@ local wasBanditAlive = false
 local banditLastDieClock = nil
 
 local lastAutoRefreshClock = os.clock()
-local cachedPool = nil
-
-local function refreshScanPool()
-	cachedPool = Workspace:GetDescendants()
-	lastAutoRefreshClock = os.clock()
-end
 
 local function formatBossStatus(baseName, isAlive, dieClock, respawnSec)
 	if isAlive then
@@ -246,27 +236,19 @@ local function formatBossStatus(baseName, isAlive, dieClock, respawnSec)
 	return baseName .. " | Chưa ghi nhận die"
 end
 
-refreshScanPool()
-
 task.spawn(function()
 	while running and gui.Parent do
 		local now = os.clock()
 
-		if not cachedPool or (now - lastAutoRefreshClock) >= AUTO_REFRESH_INTERVAL then
-			refreshScanPool()
+		if (now - lastAutoRefreshClock) >= AUTO_REFRESH_INTERVAL then
+			lastAutoRefreshClock = now
 		end
 
 		local leftRefresh = math.max(0, math.ceil(AUTO_REFRESH_INTERVAL - (now - lastAutoRefreshClock)))
 		title.Text = "CHECK BOSS | RF " .. tostring(leftRefresh) .. "S"
 
-		local skeAlive, skeRealName = checkSkeletonKing(cachedPool)
-		local banditAlive, banditName = checkBandit(cachedPool)
-
-		if not skeAlive and leftRefresh <= 1 then
-			refreshScanPool()
-			skeAlive, skeRealName = checkSkeletonKing(cachedPool)
-			banditAlive, banditName = checkBandit(cachedPool)
-		end
+		local skeAlive, skeRealName = checkSkeletonKing()
+		local banditAlive, banditName = checkBandit()
 
 		if skeAlive then
 			wasSkeAlive = true
@@ -296,6 +278,6 @@ task.spawn(function()
 		dotBandit.BackgroundColor3 = banditAlive and COLOR_ALIVE or COLOR_DEAD
 		lblBandit.Text = formatBossStatus(bTitle, banditAlive, banditLastDieClock, BANDIT_RESPAWN_SECONDS)
 
-		task.wait(0.8)
+		task.wait(0.5)
 	end
 end)
