@@ -8,7 +8,7 @@ local player = Players.LocalPlayer
 
 -- Cấu hình
 local autoHydraEnabled = false
-local noFallDamageEnabled = true -- Chống mất máu khi té độ cao
+local noFallDamageEnabled = true -- Bù máu khi rơi cao (không đổi vận tốc rơi để tránh giống bay)
 local behindDistance = 10
 local attackRange = 15
 
@@ -19,23 +19,22 @@ local activeDestination = nil
 local currentBossHRP = nil
 local isAtBehindPos = false
 
--- Trạng thái theo dõi rơi & máu an toàn
-local isFallingHigh = false
-local peakFallY = nil
-local lastGroundedHealth = nil
-local lastLandedClock = 0
+-- Trạng thái theo dõi rơi cao (không đụng AssemblyLinearVelocity)
+local wasFalling = false
+local fallStartY = nil
+local safeHealthBeforeFall = nil
+local recentLandClock = 0
+local healthConn = nil
+local stateConn = nil
 
--- Tìm đúng model Hydra (Snake_... trong Mobs)
+-- Quét Hydra siêu xa trên toàn bộ Workspace (không giới hạn khoảng cách)
 local function getHydraTarget()
-	local mobsFolder = Workspace:FindFirstChild("Mobs")
-	local searchList = mobsFolder and mobsFolder:GetChildren() or Workspace:GetDescendants()
-
 	local bestTarget = nil
 	local bestDist = math.huge
 	local char = player.Character
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 
-	for _, obj in ipairs(searchList) do
+	for _, obj in ipairs(Workspace:GetDescendants()) do
 		if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
 			local n = obj.Name:lower()
 			local family = tostring(obj:GetAttribute("NPCFamily") or ""):lower()
@@ -47,15 +46,18 @@ local function getHydraTarget()
 					or obj:FindFirstChild("HumanoidRootPart", true)
 					or (monsterModel and monsterModel:FindFirstChild("Torso"))
 					or obj:FindFirstChild("Torso", true)
+					or obj.PrimaryPart
+					or obj:FindFirstChildWhichIsA("BasePart", true)
 
-				if hum and hum.Health > 0 and targetHrp then
+				if targetHrp and (not hum or hum.Health > 0) then
 					local dist = myHrp and (myHrp.Position - targetHrp.Position).Magnitude or 0
 					if dist < bestDist then
 						bestDist = dist
 						bestTarget = {
 							Model = obj,
 							Humanoid = hum,
-							HRP = targetHrp
+							HRP = targetHrp,
+							Distance = dist
 						}
 					end
 				end
@@ -98,55 +100,58 @@ local function doAttack()
 	end
 end
 
--- Xử lý chống mất máu khi té độ cao
-local function updateFallProtection(hum, myHrp)
-	if not noFallDamageEnabled or not hum or not myHrp or hum.Health <= 0 then return end
+-- Gắn theo dõi rơi & máu cho nhân vật (rơi tự nhiên 100%, không chỉnh vận tốc rơi)
+local function bindCharacterFallGuard(char)
+	if healthConn then healthConn:Disconnect() healthConn = nil end
+	if stateConn then stateConn:Disconnect() stateConn = nil end
 
-	local state = hum:GetState()
-	local vel = myHrp.AssemblyLinearVelocity
+	wasFalling = false
+	fallStartY = nil
+	safeHealthBeforeFall = nil
 
-	if state == Enum.HumanoidStateType.Freefall or vel.Y < -18 then
-		if not isFallingHigh then
-			isFallingHigh = true
-			peakFallY = myHrp.Position.Y
-			if not lastGroundedHealth then
-				lastGroundedHealth = hum.Health
+	local hum = char:WaitForChild("Humanoid", 10)
+	local hrp = char:WaitForChild("HumanoidRootPart", 10)
+	if not hum or not hrp then return end
+
+	safeHealthBeforeFall = hum.Health
+
+	stateConn = hum.StateChanged:Connect(function(_, newState)
+		if not noFallDamageEnabled or hum.Health <= 0 then return end
+		if newState == Enum.HumanoidStateType.Freefall then
+			if not wasFalling then
+				wasFalling = true
+				fallStartY = hrp.Position.Y
+				safeHealthBeforeFall = math.max(safeHealthBeforeFall or hum.Health, hum.Health)
 			end
-		elseif peakFallY and myHrp.Position.Y > peakFallY then
-			peakFallY = myHrp.Position.Y
-		end
-
-		-- Hãm nhẹ vận tốc rơi thẳng đứng khi rơi quá nhanh (giữ nguyên hướng ngang X/Z)
-		if vel.Y < -42 then
-			myHrp.AssemblyLinearVelocity = Vector3.new(vel.X, -42, vel.Z)
-		end
-
-		-- Nếu bị trừ máu ngay lúc đang rơi từ độ cao lớn thì hoàn lại máu
-		local fallDrop = peakFallY and (peakFallY - myHrp.Position.Y) or 0
-		if fallDrop > 8 and lastGroundedHealth and hum.Health < lastGroundedHealth then
-			hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
-		end
-	else
-		if isFallingHigh then
-			isFallingHigh = false
-			lastLandedClock = os.clock()
-			local fallDrop = peakFallY and (peakFallY - myHrp.Position.Y) or 0
-			peakFallY = nil
-
-			-- Vừa tiếp đất sau khi rơi cao (> 8 studs): khôi phục máu nếu bị sát thương rơi
-			if fallDrop > 8 and lastGroundedHealth and hum.Health < lastGroundedHealth then
-				hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
+		elseif newState == Enum.HumanoidStateType.Landed then
+			recentLandClock = os.clock()
+			local droppedHeight = fallStartY and (fallStartY - hrp.Position.Y) or 0
+			if wasFalling and droppedHeight > 10 and safeHealthBeforeFall and hum.Health < safeHealthBeforeFall then
+				hum.Health = math.min(hum.MaxHealth, safeHealthBeforeFall)
 			end
+			wasFalling = false
+			fallStartY = nil
+			safeHealthBeforeFall = hum.Health
 		end
+	end)
 
-		-- Trong vòng 0.35s ngay sau khi tiếp đất, nếu máu tụt bất thường thì bù lại
-		if (os.clock() - lastLandedClock) <= 0.35 and lastGroundedHealth and hum.Health < lastGroundedHealth then
-			hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
-		else
-			lastGroundedHealth = hum.Health
+	healthConn = hum.HealthChanged:Connect(function(newHealth)
+		if not noFallDamageEnabled or newHealth <= 0 then return end
+		local inFallWindow = wasFalling or ((os.clock() - recentLandClock) <= 0.35)
+		local droppedHeight = (hrp and fallStartY) and (fallStartY - hrp.Position.Y) or 0
+
+		if inFallWindow and droppedHeight > 10 and safeHealthBeforeFall and newHealth < safeHealthBeforeFall then
+			hum.Health = math.min(hum.MaxHealth, safeHealthBeforeFall)
+		elseif not wasFalling and (os.clock() - recentLandClock) > 0.35 then
+			safeHealthBeforeFall = newHealth
 		end
-	end
+	end)
 end
+
+if player.Character then
+	bindCharacterFallGuard(player.Character)
+end
+player.CharacterAdded:Connect(bindCharacterFallGuard)
 
 -- GUI mini test AI Hydra
 local oldGui = game:GetService("CoreGui"):FindFirstChild("HydraAI_TestGUI")
@@ -164,10 +169,7 @@ main.Position = UDim2.new(0, 16, 0.30, 0)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0
 main.Parent = gui
-
-local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 8)
-mainCorner.Parent = main
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
 
 local mainStroke = Instance.new("UIStroke")
 mainStroke.Color = Color3.fromRGB(215, 38, 38)
@@ -179,16 +181,13 @@ top.Size = UDim2.new(1, 0, 0, 26)
 top.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 top.BorderSizePixel = 0
 top.Parent = main
-
-local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 8)
-topCorner.Parent = top
+Instance.new("UICorner", top).CornerRadius = UDim.new(0, 8)
 
 local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI + NO FALL"
+title.Text = "SHADOW HUB | HYDRA AI (FAR SCAN)"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -204,10 +203,7 @@ closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 closeBtn.Font = Enum.Font.GothamBold
 closeBtn.TextSize = 11
 closeBtn.Parent = top
-
-local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 4)
-closeCorner.Parent = closeBtn
+Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
 
 local alive = true
 
@@ -226,7 +222,7 @@ local fallBtn = Instance.new("TextButton")
 fallBtn.Size = UDim2.new(1, -16, 0, 26)
 fallBtn.Position = UDim2.new(0, 8, 0, 67)
 fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
-fallBtn.Text = "Chống mất máu té cao: BẬT"
+fallBtn.Text = "Bù máu té cao: BẬT (Rơi thường)"
 fallBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 fallBtn.Font = Enum.Font.GothamBold
 fallBtn.TextSize = 11
@@ -237,14 +233,13 @@ fallBtn.MouseButton1Click:Connect(function()
 	noFallDamageEnabled = not noFallDamageEnabled
 	if noFallDamageEnabled then
 		fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
-		fallBtn.Text = "Chống mất máu té cao: BẬT"
+		fallBtn.Text = "Bù máu té cao: BẬT (Rơi thường)"
 	else
 		fallBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-		fallBtn.Text = "Chống mất máu té cao: TẮT"
+		fallBtn.Text = "Bù máu té cao: TẮT"
 	end
 end)
 
--- Chỉnh khoảng cách đứng sau lưng
 local distFrame = Instance.new("Frame")
 distFrame.Size = UDim2.new(1, -16, 0, 26)
 distFrame.Position = UDim2.new(0, 8, 0, 98)
@@ -351,7 +346,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 	if autoHydraEnabled then
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 175, 85)
 		toggleBtn.Text = "Auto AI Hydra: BẬT"
-		statusLbl.Text = "Trạng thái: Đang tìm đường tới Hydra..."
+		statusLbl.Text = "Trạng thái: Đang quét Hydra toàn map..."
 	else
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
 		toggleBtn.Text = "Auto AI Hydra: TẮT"
@@ -360,7 +355,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Vòng lặp duy trì lệnh MoveTo + chống mất máu khi rơi
+-- Vòng lặp duy trì lệnh MoveTo liên tục
 local stepConn
 local lastMoveIssue = 0
 stepConn = RunService.Heartbeat:Connect(function()
@@ -368,15 +363,12 @@ stepConn = RunService.Heartbeat:Connect(function()
 		if stepConn then stepConn:Disconnect() end
 		return
 	end
+	if not autoHydraEnabled then return end
 
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not hum or not myHrp or hum.Health <= 0 then return end
-
-	updateFallProtection(hum, myHrp)
-
-	if not autoHydraEnabled then return end
 
 	if isAtBehindPos then
 		if currentBossHRP and currentBossHRP.Parent then
@@ -418,6 +410,8 @@ closeBtn.MouseButton1Click:Connect(function()
 	alive = false
 	stopMoving()
 	if stepConn then stepConn:Disconnect() end
+	if healthConn then healthConn:Disconnect() end
+	if stateConn then stateConn:Disconnect() end
 	gui:Destroy()
 end)
 
@@ -462,7 +456,7 @@ task.spawn(function()
 
 			if hum and myHrp and hum.Health > 0 then
 				local target = getHydraTarget()
-				if target and target.HRP and target.Humanoid.Health > 0 then
+				if target and target.HRP and (not target.Humanoid or target.Humanoid.Health > 0) then
 					local tHrp = target.HRP
 					currentBossHRP = tHrp
 
@@ -479,7 +473,8 @@ task.spawn(function()
 						wpIndex = 1
 						stuckCounter = 0
 						hum:MoveTo(myHrp.Position)
-						statusLbl.Text = string.format("Đang đánh %s (HP: %d)", target.Model.Name, math.floor(target.Humanoid.Health))
+						local hpText = target.Humanoid and tostring(math.floor(target.Humanoid.Health)) or "OK"
+						statusLbl.Text = string.format("Đang đánh %s (HP: %s)", target.Model.Name, hpText)
 					else
 						isAtBehindPos = false
 
@@ -496,7 +491,7 @@ task.spawn(function()
 
 						waypoints = computeWalkWaypoints(myHrp, goalPos)
 						wpIndex = 1
-						statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
+						statusLbl.Text = string.format("Thấy Hydra (%d studs) — Đang chạy tới...", math.floor(distToBoss))
 					end
 
 					if distToBoss <= attackRange then
@@ -504,7 +499,7 @@ task.spawn(function()
 					end
 				else
 					stopMoving()
-					statusLbl.Text = "Trạng thái: Chưa thấy Hydra sống gần đây..."
+					statusLbl.Text = "Trạng thái: Chưa thấy Hydra (đang đợi load/xuất hiện)..."
 				end
 			else
 				stopMoving()
