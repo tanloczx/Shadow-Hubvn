@@ -6,15 +6,15 @@ local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 
--- Cấu hình mặc định
+-- Cấu hình
 local autoHydraEnabled = false
 local behindDistance = 10
 local attackRange = 15
 
--- Biến chia sẻ cho vòng lặp chạy liên tục (Heartbeat / RenderStepped)
-local currentWaypoints = {}
-local currentWaypointIndex = 2
-local currentGoalPos = nil
+-- Trạng thái đường đi
+local waypoints = {}
+local wpIndex = 1
+local activeDestination = nil
 local currentBossHRP = nil
 local isAtBehindPos = false
 
@@ -59,7 +59,7 @@ local function getHydraTarget()
 	return bestTarget
 end
 
--- Xoay mặt ngang mượt về phía hướng đi hoặc phía boss
+-- Xoay mặt ngang mượt về phía boss khi đứng đánh
 local function smoothFacePoint(myHrp, targetPos, alpha)
 	if not myHrp or not targetPos then return end
 	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
@@ -67,6 +67,18 @@ local function smoothFacePoint(myHrp, targetPos, alpha)
 		local goalCFrame = CFrame.lookAt(myHrp.Position, flatLook)
 		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, alpha or 0.25)
 	end
+end
+
+-- Bắn tia Raycast tầm thấp phía trước chân để tự nhảy qua đá/gờ trước khi bị kẹt
+local function checkObstacleAhead(char, myHrp)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { char }
+
+	local origin = myHrp.Position - Vector3.new(0, 1.5, 0)
+	local direction = myHrp.CFrame.LookVector * 4.5
+	local hit = Workspace:Raycast(origin, direction, params)
+	return hit ~= nil
 end
 
 -- Kích hoạt đánh thường
@@ -119,7 +131,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI (RUN)"
+title.Text = "SHADOW HUB | HYDRA AI (FIXED)"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -247,15 +259,16 @@ UserInputService.InputChanged:Connect(function(input)
 end)
 
 local function stopMoving()
-	currentWaypoints = {}
-	currentWaypointIndex = 2
-	currentGoalPos = nil
+	waypoints = {}
+	wpIndex = 1
+	activeDestination = nil
 	currentBossHRP = nil
 	isAtBehindPos = false
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		hum:Move(Vector3.zero, false)
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum and hrp then
+		hum:MoveTo(hrp.Position)
 	end
 end
 
@@ -273,11 +286,12 @@ toggleBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Vòng lặp chạy mượt mỗi khung hình (giả lập kéo cần joystick tối đa để chạy liên tục)
-local moveConn
-moveConn = RunService.Heartbeat:Connect(function()
+-- Vòng lặp duy trì lệnh MoveTo liên tục (không bị PlayerModule ngắt giữa chừng)
+local stepConn
+local lastMoveIssue = 0
+stepConn = RunService.Heartbeat:Connect(function()
 	if not alive or not gui.Parent then
-		if moveConn then moveConn:Disconnect() end
+		if stepConn then stepConn:Disconnect() end
 		return
 	end
 	if not autoHydraEnabled then return end
@@ -288,41 +302,38 @@ moveConn = RunService.Heartbeat:Connect(function()
 	if not hum or not myHrp or hum.Health <= 0 then return end
 
 	if isAtBehindPos then
-		hum:Move(Vector3.zero, false)
 		if currentBossHRP and currentBossHRP.Parent then
 			smoothFacePoint(myHrp, currentBossHRP.Position, 0.3)
 		end
 		return
 	end
 
-	-- Xác định điểm tiếp theo trên đường đi (waypoint) hoặc điểm đích
-	local nextPoint = currentGoalPos
-	if #currentWaypoints >= currentWaypointIndex then
-		local wp = currentWaypoints[currentWaypointIndex]
-		local flatWpDist = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(wp.Position.X, 0, wp.Position.Z)).Magnitude
-		if flatWpDist <= 3.2 then
-			currentWaypointIndex = currentWaypointIndex + 1
-			if #currentWaypoints >= currentWaypointIndex then
-				wp = currentWaypoints[currentWaypointIndex]
-			end
+	local nextTargetPoint = activeDestination
+	if #waypoints >= wpIndex then
+		local wp = waypoints[wpIndex]
+		local flatDist = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(wp.Position.X, 0, wp.Position.Z)).Magnitude
+		if flatDist <= 4.0 then
+			wpIndex = wpIndex + 1
+			wp = waypoints[wpIndex]
 		end
 		if wp then
-			nextPoint = wp.Position
+			nextTargetPoint = wp.Position
 			if wp.Action == Enum.PathWaypointAction.Jump then
 				hum.Jump = true
 			end
 		end
 	end
 
-	if nextPoint then
-		local delta = Vector3.new(nextPoint.X - myHrp.Position.X, 0, nextPoint.Z - myHrp.Position.Z)
-		if delta.Magnitude > 0.5 then
-			-- Đẩy vector hướng độ lớn = 1 liên tục như kéo joystick tối đa (kích hoạt chạy nhanh trong Eldforge)
-			local dir = delta.Unit
-			hum:Move(dir, false)
-			smoothFacePoint(myHrp, nextPoint, 0.25)
-		else
-			hum:Move(Vector3.zero, false)
+	if nextTargetPoint then
+		-- Nhảy tự động nếu phía trước chân có gờ đá / vật cản
+		if checkObstacleAhead(char, myHrp) then
+			hum.Jump = true
+		end
+
+		-- Gửi MoveTo mỗi 0.15s để nhân vật chạy liền một mạch không bao giờ khựng
+		if (os.clock() - lastMoveIssue) >= 0.15 then
+			lastMoveIssue = os.clock()
+			hum:MoveTo(nextTargetPoint)
 		end
 	end
 end)
@@ -331,14 +342,14 @@ closeBtn.MouseButton1Click:Connect(function()
 	autoHydraEnabled = false
 	alive = false
 	stopMoving()
-	if moveConn then moveConn:Disconnect() end
+	if stepConn then stepConn:Disconnect() end
 	gui:Destroy()
 end)
 
--- Luồng riêng tính toán đường đi Pathfinding mỗi 0.45s (không làm khựng nhịp chạy)
+-- Luồng tính đường đi PathfindingService (bỏ qua các điểm quá sát chỗ đứng hiện tại)
 task.spawn(function()
 	local lastPos = nil
-	local stuckTime = 0
+	local stuckCounter = 0
 
 	while alive and gui.Parent do
 		if autoHydraEnabled then
@@ -354,38 +365,39 @@ task.spawn(function()
 
 					local behindPos = tHrp.Position - (tHrp.CFrame.LookVector * behindDistance)
 					local goalPos = Vector3.new(behindPos.X, tHrp.Position.Y, behindPos.Z)
-					currentGoalPos = goalPos
+					activeDestination = goalPos
 
 					local distToBehind = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(goalPos.X, 0, goalPos.Z)).Magnitude
 					local distToBoss = (myHrp.Position - tHrp.Position).Magnitude
 
-					if distToBehind <= 4.2 then
+					if distToBehind <= 4.5 then
 						isAtBehindPos = true
-						currentWaypoints = {}
-						stuckTime = 0
+						waypoints = {}
+						wpIndex = 1
+						stuckCounter = 0
+						hum:MoveTo(myHrp.Position)
 						statusLbl.Text = string.format("Đang đánh %s (HP: %d)", target.Model.Name, math.floor(target.Humanoid.Health))
 					else
 						isAtBehindPos = false
 
-						-- Chống kẹt gờ đá: nếu đang chạy mà vị trí hầu như không đổi thì tự nhảy
-						if lastPos and (myHrp.Position - lastPos).Magnitude < 0.8 then
-							stuckTime = stuckTime + 0.45
-							if stuckTime >= 0.9 then
+						-- Chống kẹt dự phòng nếu đứng yên quá 1s
+						if lastPos and (myHrp.Position - lastPos).Magnitude < 1.0 then
+							stuckCounter = stuckCounter + 0.5
+							if stuckCounter >= 1.0 then
 								hum.Jump = true
-								stuckTime = 0
+								stuckCounter = 0
 							end
 						else
-							stuckTime = 0
+							stuckCounter = 0
 						end
 						lastPos = myHrp.Position
 
-						-- Tính đường đi vòng vật cản bằng PathfindingService
 						local path = PathfindingService:CreatePath({
 							AgentRadius = 2.5,
 							AgentHeight = 5.5,
 							AgentCanJump = true,
 							AgentCanClimb = true,
-							WaypointSpacing = 5
+							WaypointSpacing = 6
 						})
 
 						local ok = pcall(function()
@@ -393,16 +405,21 @@ task.spawn(function()
 						end)
 
 						if ok and path.Status == Enum.PathStatus.Success then
-							local wps = path:GetWaypoints()
-							if #wps >= 2 then
-								currentWaypoints = wps
-								currentWaypointIndex = 2
-								statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
-							else
-								currentWaypoints = {}
+							local rawWps = path:GetWaypoints()
+							local filtered = {}
+							-- Lọc bỏ các điểm nằm sát chỗ đứng hiện tại (< 4.5 studs) để không quay lại chỗ cũ
+							for i = 2, #rawWps do
+								local d = (Vector3.new(rawWps[i].Position.X, 0, rawWps[i].Position.Z) - Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z)).Magnitude
+								if d > 4.5 or i == #rawWps then
+									table.insert(filtered, rawWps[i])
+								end
 							end
+							waypoints = filtered
+							wpIndex = 1
+							statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
 						else
-							currentWaypoints = {}
+							waypoints = {}
+							wpIndex = 1
 							statusLbl.Text = "Trạng thái: Đang chạy thẳng tới sau lưng Hydra..."
 						end
 					end
@@ -419,6 +436,6 @@ task.spawn(function()
 				statusLbl.Text = "Trạng thái: Đang đợi nhân vật hồi sinh..."
 			end
 		end
-		task.wait(0.45)
+		task.wait(0.5)
 	end
 end)
