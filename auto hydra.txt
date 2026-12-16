@@ -22,12 +22,7 @@ local Config = {
 
 local CONFIG_FILE = "ShadowHub_Eldforge_Config.json"
 local attackRange = 15
-local mineInteractDist = 15
-
-local ORE_KEYWORDS = { "eldriteore", "mithrilore" }
-local DEPLETED_MARKERS = {
-	"depleted", "empty", "cooldown", "broken", "mine", "used", "exhausted"
-}
+local mineInteractDist = 9.0
 
 -- Đọc / Lưu Config
 local function saveConfig()
@@ -200,59 +195,30 @@ local function hasNearbyPlayer(myHrp)
 	return false, nil
 end
 
--- Trạng thái di chuyển & cấu trúc giữ F đào quặng
+-- Trạng thái di chuyển & luôn giữ phím F
 local waypoints = {}
 local wpIndex = 1
 local activeDestination = nil
 local currentBossHRP = nil
 local isAtGoalPos = false
-local isHoldingGatherF = false
+local isKeyFHeldDown = false
 local returningToSpawnToHop = false
 local hopStartedClock = 0
-local lastPromptTick = 0
 
-local function setHoldGatherF(shouldHold)
+local function setHoldF(shouldHold)
 	if shouldHold then
-		if not isHoldingGatherF then
-			isHoldingGatherF = true
+		if not isKeyFHeldDown then
+			isKeyFHeldDown = true
 			pcall(function()
 				VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
 			end)
 		end
 	else
-		if isHoldingGatherF then
-			isHoldingGatherF = false
+		if isKeyFHeldDown then
+			isKeyFHeldDown = false
 		end
 		pcall(function()
 			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-		end)
-	end
-end
-
-local function interactWithResource(char, hrp, oreEntry)
-	if not oreEntry or not oreEntry.Object then return end
-	pcall(function()
-		for _, desc in ipairs(oreEntry.Object:GetDescendants()) do
-			if desc:IsA("ProximityPrompt") and desc.Enabled then
-				if fireproximityprompt then
-					fireproximityprompt(desc)
-				else
-					desc:InputHoldBegin()
-					task.delay(0.15, function()
-						pcall(function()
-							desc:InputHoldEnd()
-						end)
-					end)
-				end
-			elseif desc:IsA("ClickDetector") and fireclickdetector then
-				fireclickdetector(desc)
-			end
-		end
-	end)
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if tool then
-		pcall(function()
-			tool:Activate()
 		end)
 	end
 end
@@ -271,236 +237,67 @@ local function ensureNoSwordWhileMining(char, hum)
 	end
 end
 
--- Cấu trúc phân loại & đánh giá tài nguyên quặng (EldriteOre & MithrilOre)
-local PromptLocations = {}
-local ResourceCache = {}
+-- Cache quét quặng để chống lag (chỉ quét lại toàn bộ mỗi 1.2s)
+local oreCache = {}
 local lastOreScanClock = 0
 
-local function registerPromptPos(obj)
-	if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
-		local p = obj.Parent
-		if p and p:IsA("BasePart") then
-			table.insert(PromptLocations, p.Position)
-		elseif p and p:IsA("Model") then
-			table.insert(PromptLocations, p:GetPivot().Position)
-		elseif p and p:IsA("Attachment") then
-			table.insert(PromptLocations, p.WorldPosition)
-		end
-	end
+local function isTargetOreName(nameLower)
+	return nameLower == "eldriteore" or nameLower == "mithrilore"
+		or nameLower:find("eldriteore", 1, true) ~= nil
+		or nameLower:find("mithrilore", 1, true) ~= nil
 end
 
-local function hasCachedPromptNearby(pos)
-	for i = 1, #PromptLocations do
-		if (PromptLocations[i] - pos).Magnitude <= 8 then
-			return true
-		end
+local function findOrePartAndPrompt(oreObj)
+	local targetPart = nil
+	local prompt = nil
+
+	if oreObj:IsA("BasePart") then
+		targetPart = oreObj
+	elseif oreObj:IsA("Model") then
+		targetPart = oreObj:FindFirstChild("Root")
+			or oreObj.PrimaryPart
+			or oreObj:FindFirstChildWhichIsA("BasePart", true)
 	end
-	return false
-end
 
-local function getModelRoot(inst)
-	if inst:IsA("BasePart") then
-		return inst
-	elseif inst:IsA("Model") then
-		return inst:FindFirstChild("Root")
-			or inst.PrimaryPart
-			or inst:FindFirstChildWhichIsA("BasePart", true)
-	end
-	return nil
-end
-
-local function getLowestResourcePartAndBase(parentInst, fallbackPart)
-	local bestPart = fallbackPart
-	local lowestY = math.huge
-
-	if parentInst:IsA("Model") then
-		for _, d in ipairs(parentInst:GetDescendants()) do
-			if d:IsA("BasePart") and d.Transparency < 0.95 then
-				local bottomY = d.Position.Y - (d.Size.Y * 0.5)
-				if bottomY < lowestY then
-					lowestY = bottomY
-					bestPart = d
-				end
+	for _, desc in ipairs(oreObj:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			prompt = desc
+			if not targetPart and desc.Parent and desc.Parent:IsA("BasePart") then
+				targetPart = desc.Parent
 			end
-		end
-	elseif fallbackPart and fallbackPart:IsA("BasePart") then
-		bestPart = fallbackPart
-		lowestY = fallbackPart.Position.Y - (fallbackPart.Size.Y * 0.5)
-	end
-
-	if not bestPart then
-		bestPart = fallbackPart
-	end
-	local basePos = bestPart and Vector3.new(bestPart.Position.X, lowestY ~= math.huge and lowestY or bestPart.Position.Y, bestPart.Position.Z) or Vector3.zero
-	return bestPart, basePos
-end
-
-local function evaluateInteractable(targetInst, part, kind)
-	if not targetInst or not part or not targetInst.Parent or not part.Parent or not part:IsDescendantOf(Workspace) then
-		return false
-	end
-	if part.Transparency >= 0.92 then
-		return false
-	end
-
-	for attrName, attrVal in pairs(targetInst:GetAttributes()) do
-		local aLow = string.lower(tostring(attrName))
-		local vLow = string.lower(tostring(attrVal))
-		if type(attrVal) == "boolean" and (aLow == "depleted" or aLow == "empty" or aLow == "cooldown" or aLow == "broken") and attrVal == true then
-			return false
-		end
-		if type(attrVal) == "number" and (aLow == "health" or aLow == "hp" or aLow == "charges" or aLow == "amount" or aLow == "wood" or aLow == "ore") and attrVal <= 0 then
-			return false
-		end
-		for _, m in ipairs(DEPLETED_MARKERS) do
-			if string.find(aLow, m, 1, true) or string.find(vLow, m, 1, true) then
-				return false
-			end
+			break
 		end
 	end
 
-	local hasPromptOrClick = false
-	for _, d in ipairs(targetInst:GetDescendants()) do
-		if d:IsA("ProximityPrompt") then
-			registerPromptPos(d)
-			if d.Enabled then
-				hasPromptOrClick = true
-			end
-		elseif d:IsA("ClickDetector") then
-			registerPromptPos(d)
-			hasPromptOrClick = true
-		elseif d:IsA("TouchTransmitter") then
-			hasPromptOrClick = true
-		elseif d:IsA("NumberValue") or d:IsA("IntValue") then
-			local nLow = string.lower(d.Name)
-			if (nLow == "health" or nLow == "hp" or nLow == "charges" or nLow == "amount") and d.Value <= 0 then
-				return false
-			end
-		elseif d:IsA("BoolValue") then
-			local nLow = string.lower(d.Name)
-			if (nLow == "depleted" or nLow == "empty" or nLow == "cooldown" or nLow == "broken") and d.Value == true then
-				return false
-			end
-		end
-	end
-
-	if hasPromptOrClick or hasCachedPromptNearby(part.Position) then
-		return true
-	end
-
-	if kind == "ore" and part.Size.Magnitude >= 0.5 then
-		local visibleParts = 0
-		if targetInst:IsA("Model") then
-			for _, d in ipairs(targetInst:GetDescendants()) do
-				if d:IsA("BasePart") and d.Transparency < 0.9 then
-					visibleParts += 1
-				end
-			end
-		else
-			visibleParts = 1
-		end
-		return visibleParts > 0
-	end
-
-	return false
-end
-
-local function isEntryQuickValid(entry)
-	if not entry or not entry.Interactable then return false end
-	if not entry.Instance or not entry.Part or not entry.Instance.Parent or not entry.Part.Parent or not entry.Part:IsDescendantOf(Workspace) then
-		return false
-	end
-	if entry.Part.Transparency >= 0.92 then
-		return false
-	end
-	return evaluateInteractable(entry.Instance, entry.Part, entry.Kind or "ore")
-end
-
-local function tryClassifyResource(inst)
-	if player.Character and inst:IsDescendantOf(player.Character) then return end
-
-	local part = nil
-	local parentInst = inst
-	if inst:IsA("Model") then
-		if inst:FindFirstChildOfClass("Humanoid") then return end
-		part = getModelRoot(inst)
-	elseif inst:IsA("BasePart") then
-		if inst.Parent and inst.Parent:IsA("Model") and inst.Parent:FindFirstChildOfClass("Humanoid") then
-			return
-		end
-		part = inst
-		if inst.Parent and inst.Parent:IsA("Model") and inst.Parent.Parent ~= Workspace then
-			parentInst = inst.Parent
-		end
-	else
-		return
-	end
-
-	if not part or not part.Parent or ResourceCache[parentInst] then return end
-	local parentFolderName = (parentInst.Parent and parentInst.Parent ~= Workspace) and parentInst.Parent.Name or ""
-	local combinedLower = string.lower(parentFolderName .. " " .. parentInst.Name .. " " .. part.Name)
-
-	local function matchesList(list)
-		for _, kw in ipairs(list) do
-			if string.find(combinedLower, kw, 1, true) then
-				return true
-			end
-		end
-		return false
-	end
-
-	local kind = nil
-	if matchesList(ORE_KEYWORDS) then
-		kind = "ore"
-	end
-
-	if kind then
-		local bestPart, basePos = getLowestResourcePartAndBase(parentInst, part)
-		local canInteract = evaluateInteractable(parentInst, bestPart, kind)
-		if not canInteract then
-			return
-		end
-		ResourceCache[parentInst] = {
-			Instance = parentInst,
-			Part = bestPart,
-			BasePos = basePos,
-			Kind = kind,
-			DisplayName = parentInst.Name ~= "" and parentInst.Name or bestPart.Name,
-			FullNameLower = combinedLower,
-			Interactable = true,
-		}
-	end
+	return targetPart, prompt
 end
 
 local function refreshOreCache()
-	table.clear(PromptLocations)
-	table.clear(ResourceCache)
-
+	local list = {}
 	local oresFolder = Workspace:FindFirstChild("Ores")
 	local scanRoots = oresFolder and { oresFolder } or { Workspace }
 
 	for _, root in ipairs(scanRoots) do
 		for _, obj in ipairs(root:GetDescendants()) do
-			if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
-				registerPromptPos(obj)
-			end
-			if obj:IsA("Model") or obj:IsA("BasePart") then
-				tryClassifyResource(obj)
+			if (obj:IsA("Model") or obj:IsA("BasePart")) and not Players:GetPlayerFromCharacter(obj) then
+				if isTargetOreName(obj.Name:lower()) then
+					table.insert(list, obj)
+				end
 			end
 		end
 	end
 
-	if oresFolder and next(ResourceCache) == nil then
+	if oresFolder and #list == 0 then
 		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if obj:IsA("ProximityPrompt") or obj:IsA("ClickDetector") then
-				registerPromptPos(obj)
-			end
-			if obj:IsA("Model") or obj:IsA("BasePart") then
-				tryClassifyResource(obj)
+			if (obj:IsA("Model") or obj:IsA("BasePart")) and not Players:GetPlayerFromCharacter(obj) then
+				if isTargetOreName(obj.Name:lower()) then
+					table.insert(list, obj)
+				end
 			end
 		end
 	end
 
+	oreCache = list
 	lastOreScanClock = os.clock()
 end
 
@@ -509,29 +306,28 @@ local function getNearestTargetOre()
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not myHrp then return nil end
 
-	if next(ResourceCache) == nil or (os.clock() - lastOreScanClock) >= 1.2 then
+	if #oreCache == 0 or (os.clock() - lastOreScanClock) >= 1.2 then
 		refreshOreCache()
 	end
 
 	local bestOre = nil
 	local bestDist = math.huge
 
-	for inst, entry in pairs(ResourceCache) do
-		if entry and entry.Kind == "ore" then
-			if isEntryQuickValid(entry) then
-				local dist = (myHrp.Position - entry.Part.Position).Magnitude
+	for _, obj in ipairs(oreCache) do
+		if obj and obj.Parent then
+			local part, prompt = findOrePartAndPrompt(obj)
+			if part and part.Parent and prompt and prompt.Enabled then
+				local dist = (myHrp.Position - part.Position).Magnitude
 				if dist < bestDist then
 					bestDist = dist
 					bestOre = {
-						Object = entry.Instance,
-						Name = entry.DisplayName,
-						Part = entry.Part,
-						BasePos = entry.BasePos,
+						Object = obj,
+						Name = obj.Name,
+						Part = part,
+						Prompt = prompt,
 						Distance = dist
 					}
 				end
-			else
-				ResourceCache[inst] = nil
 			end
 		end
 	end
@@ -806,7 +602,7 @@ local function stopMoving()
 	returningToSpawnToHop = false
 	hopStartedClock = 0
 	setHiddenNoclip(false)
-	setHoldGatherF(false)
+	setHoldF(false)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -838,7 +634,7 @@ hydraBtn.MouseButton1Click:Connect(function()
 	if Config.autoHydra then
 		Config.autoMine = false
 		returningToSpawnToHop = false
-		setHoldGatherF(false)
+		setHoldF(false)
 		lastHydraScanClock = 0
 	else
 		stopMoving()
@@ -854,7 +650,7 @@ mineBtn.MouseButton1Click:Connect(function()
 		returningToSpawnToHop = false
 		isAtGoalPos = false
 		lastOreScanClock = 0
-		setHoldGatherF(true)
+		setHoldF(true)
 	else
 		stopMoving()
 	end
@@ -914,7 +710,7 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
--- Vòng lặp Stepped: giữ NoClip ẩn + cấu trúc giữ F đào quặng
+-- Vòng lặp Stepped: giữ NoClip ẩn + luôn giữ chặt phím F khi bật Auto Mine (chưa phải né người về hop)
 local stepConn
 local lastMoveIssue = 0
 stepConn = RunService.Stepped:Connect(function()
@@ -931,8 +727,11 @@ stepConn = RunService.Stepped:Connect(function()
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	local charAlive = (hum ~= nil and myHrp ~= nil and hum.Health > 0)
 
-	if not Config.autoMine or not charAlive or returningToSpawnToHop then
-		setHoldGatherF(false)
+	-- Luôn luôn giữ phím F khi Auto Mine bật và nhân vật còn sống (trừ lúc đang rút về spawn để hop)
+	if Config.autoMine and charAlive and not returningToSpawnToHop then
+		setHoldF(true)
+	elseif not Config.autoMine or not charAlive or returningToSpawnToHop then
+		setHoldF(false)
 	end
 
 	if not shouldMove or not charAlive then return end
@@ -1007,11 +806,12 @@ task.spawn(function()
 		local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 
 		if hum and myHrp and hum.Health > 0 then
+			-- Khi bật Né Player Hop và đang đào hoặc đang về spawn để hop
 			if Config.autoHopNearPlayer and (Config.autoMine or returningToSpawnToHop) then
 				local nearPlr, plrName = hasNearbyPlayer(myHrp)
 				if nearPlr or returningToSpawnToHop then
 					returningToSpawnToHop = true
-					setHoldGatherF(false)
+					setHoldF(false)
 
 					if hopStartedClock == 0 then
 						hopStartedClock = os.clock()
@@ -1074,13 +874,13 @@ task.spawn(function()
 					statusLbl.Text = "Chưa thấy Hydra (lại gần bãi để load vùng)..."
 				end
 			elseif Config.autoMine then
-				setHoldGatherF(true)
+				setHoldF(true)
 				ensureNoSwordWhileMining(char, hum)
 
 				local ore = getNearestTargetOre()
 				if ore and ore.Part and ore.Part.Parent then
 					currentBossHRP = nil
-					local orePos = ore.BasePos or ore.Part.Position
+					local orePos = ore.Part.Position
 					local distToOre = (myHrp.Position - orePos).Magnitude
 
 					if distToOre <= mineInteractDist then
@@ -1088,10 +888,6 @@ task.spawn(function()
 						waypoints = {}
 						wpIndex = 1
 						smoothFacePoint(myHrp, orePos, 0.35)
-						if os.clock() - lastPromptTick >= 0.4 then
-							lastPromptTick = os.clock()
-							interactWithResource(char, myHrp, ore)
-						end
 						statusLbl.Text = string.format("Đang giữ F đào %s (%.1f)...", tostring(ore.Name), distToOre)
 					else
 						isAtGoalPos = false
@@ -1110,13 +906,13 @@ task.spawn(function()
 				stopMoving()
 			end
 		else
-			setHoldGatherF(false)
+			setHoldF(false)
 			stopMoving()
 			if Config.autoHydra or Config.autoMine then
 				statusLbl.Text = "Đang đợi nhân vật hồi sinh..."
 			end
 		end
 
-		task.wait(0.25)
+		task.wait(0.45)
 	end
 end)
