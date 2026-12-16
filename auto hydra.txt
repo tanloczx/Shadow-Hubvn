@@ -3,6 +3,7 @@ local Workspace = game:GetService("Workspace")
 local PathfindingService = game:GetService("PathfindingService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local player = Players.LocalPlayer
 
@@ -10,6 +11,7 @@ local player = Players.LocalPlayer
 local autoHydraEnabled = false
 local behindDistance = 10
 local attackRange = 15
+local promptSearchRadius = 45 -- Phạm vi tìm cửa / điểm giữ E quanh điểm hồi sinh
 
 -- Trạng thái đường đi
 local waypoints = {}
@@ -17,6 +19,7 @@ local wpIndex = 1
 local activeDestination = nil
 local currentBossHRP = nil
 local isAtBehindPos = false
+local lastHoldingE = 0
 
 -- Tìm đúng model Hydra (Snake_... trong Mobs)
 local function getHydraTarget()
@@ -59,6 +62,66 @@ local function getHydraTarget()
 	return bestTarget
 end
 
+-- Tìm ProximityPrompt gần nhất (cửa / chỗ leo xuống dùng nút E)
+local function getNearestInteractPrompt(myHrp)
+	if not myHrp then return nil, nil end
+	local bestPrompt = nil
+	local bestPos = nil
+	local bestDist = promptSearchRadius
+
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			local parent = desc.Parent
+			local pos = nil
+			if parent and parent:IsA("BasePart") then
+				pos = parent.Position
+			elseif parent and parent:IsA("Attachment") then
+				pos = parent.WorldPosition
+			elseif parent and parent:IsA("Model") then
+				local pPart = parent.PrimaryPart or parent:FindFirstChildWhichIsA("BasePart", true)
+				if pPart then pos = pPart.Position end
+			end
+
+			if pos then
+				local dist = (myHrp.Position - pos).Magnitude
+				if dist < bestDist then
+					bestDist = dist
+					bestPrompt = desc
+					bestPos = pos
+				end
+			end
+		end
+	end
+
+	return bestPrompt, bestPos
+end
+
+-- Giữ phím E để kích hoạt cửa / leo xuống
+local function holdInteractE(prompt, duration)
+	if (os.clock() - lastHoldingE) < 0.8 then return end
+	lastHoldingE = os.clock()
+
+	local holdTime = duration or (prompt and prompt.HoldDuration and math.max(0.35, prompt.HoldDuration + 0.15)) or 0.65
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+	end)
+
+	task.delay(holdTime, function()
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+		end)
+	end)
+
+	if prompt and prompt.MaxActivationDistance then
+		pcall(function()
+			if fireproximityprompt then
+				fireproximityprompt(prompt)
+			end
+		end)
+	end
+end
+
 -- Xoay mặt ngang mượt về phía boss khi đứng đánh
 local function smoothFacePoint(myHrp, targetPos, alpha)
 	if not myHrp or not targetPos then return end
@@ -69,7 +132,7 @@ local function smoothFacePoint(myHrp, targetPos, alpha)
 	end
 end
 
--- Bắn tia Raycast tầm thấp phía trước chân để tự nhảy qua đá/gờ trước khi bị kẹt
+-- Bắn tia Raycast tầm thấp phía trước chân để tự nhảy qua đá/gờ
 local function checkObstacleAhead(char, myHrp)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
@@ -131,7 +194,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI (FIXED)"
+title.Text = "SHADOW HUB | HYDRA AI + E"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -264,6 +327,9 @@ local function stopMoving()
 	activeDestination = nil
 	currentBossHRP = nil
 	isAtBehindPos = false
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+	end)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -286,7 +352,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Vòng lặp duy trì lệnh MoveTo liên tục (không bị PlayerModule ngắt giữa chừng)
+-- Vòng lặp duy trì lệnh MoveTo liên tục
 local stepConn
 local lastMoveIssue = 0
 stepConn = RunService.Heartbeat:Connect(function()
@@ -325,12 +391,10 @@ stepConn = RunService.Heartbeat:Connect(function()
 	end
 
 	if nextTargetPoint then
-		-- Nhảy tự động nếu phía trước chân có gờ đá / vật cản
 		if checkObstacleAhead(char, myHrp) then
 			hum.Jump = true
 		end
 
-		-- Gửi MoveTo mỗi 0.15s để nhân vật chạy liền một mạch không bao giờ khựng
 		if (os.clock() - lastMoveIssue) >= 0.15 then
 			lastMoveIssue = os.clock()
 			hum:MoveTo(nextTargetPoint)
@@ -346,7 +410,35 @@ closeBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- Luồng tính đường đi PathfindingService (bỏ qua các điểm quá sát chỗ đứng hiện tại)
+-- Tính đường Pathfinding tới tọa độ đích bất kỳ
+local function computeWalkWaypoints(myHrp, goalPos)
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2.5,
+		AgentHeight = 5.5,
+		AgentCanJump = true,
+		AgentCanClimb = true,
+		WaypointSpacing = 6
+	})
+
+	local ok = pcall(function()
+		path:ComputeAsync(myHrp.Position, goalPos)
+	end)
+
+	if ok and path.Status == Enum.PathStatus.Success then
+		local rawWps = path:GetWaypoints()
+		local filtered = {}
+		for i = 2, #rawWps do
+			local d = (Vector3.new(rawWps[i].Position.X, 0, rawWps[i].Position.Z) - Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z)).Magnitude
+			if d > 4.5 or i == #rawWps then
+				table.insert(filtered, rawWps[i])
+			end
+		end
+		return filtered
+	end
+	return {}
+end
+
+-- Luồng điều khiển chính: tìm boss, hoặc khi ở xa/vừa hồi sinh thì tìm cửa/điểm giữ E để đi xuống
 task.spawn(function()
 	local lastPos = nil
 	local stuckCounter = 0
@@ -380,7 +472,6 @@ task.spawn(function()
 					else
 						isAtBehindPos = false
 
-						-- Chống kẹt dự phòng nếu đứng yên quá 1s
 						if lastPos and (myHrp.Position - lastPos).Magnitude < 1.0 then
 							stuckCounter = stuckCounter + 0.5
 							if stuckCounter >= 1.0 then
@@ -392,44 +483,49 @@ task.spawn(function()
 						end
 						lastPos = myHrp.Position
 
-						local path = PathfindingService:CreatePath({
-							AgentRadius = 2.5,
-							AgentHeight = 5.5,
-							AgentCanJump = true,
-							AgentCanClimb = true,
-							WaypointSpacing = 6
-						})
-
-						local ok = pcall(function()
-							path:ComputeAsync(myHrp.Position, goalPos)
-						end)
-
-						if ok and path.Status == Enum.PathStatus.Success then
-							local rawWps = path:GetWaypoints()
-							local filtered = {}
-							-- Lọc bỏ các điểm nằm sát chỗ đứng hiện tại (< 4.5 studs) để không quay lại chỗ cũ
-							for i = 2, #rawWps do
-								local d = (Vector3.new(rawWps[i].Position.X, 0, rawWps[i].Position.Z) - Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z)).Magnitude
-								if d > 4.5 or i == #rawWps then
-									table.insert(filtered, rawWps[i])
-								end
-							end
-							waypoints = filtered
-							wpIndex = 1
-							statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
-						else
-							waypoints = {}
-							wpIndex = 1
-							statusLbl.Text = "Trạng thái: Đang chạy thẳng tới sau lưng Hydra..."
-						end
+						waypoints = computeWalkWaypoints(myHrp, goalPos)
+						wpIndex = 1
+						statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
 					end
 
 					if distToBoss <= attackRange then
 						doAttack()
 					end
 				else
-					stopMoving()
-					statusLbl.Text = "Trạng thái: Chưa thấy Hydra sống gần đây..."
+					-- Không thấy Hydra gần đây (ví dụ vừa die hồi sinh ở điểm spawn):
+					-- Tìm cửa / chỗ giữ E gần đó để đi lại và giữ E leo xuống
+					isAtBehindPos = false
+					currentBossHRP = nil
+
+					local prompt, promptPos = getNearestInteractPrompt(myHrp)
+					if prompt and promptPos then
+						local distToPrompt = (myHrp.Position - promptPos).Magnitude
+						if distToPrompt > 5.0 then
+							activeDestination = promptPos
+							waypoints = computeWalkWaypoints(myHrp, promptPos)
+							wpIndex = 1
+							statusLbl.Text = "Trạng thái: Đang đi tới cửa / chỗ leo xuống..."
+						else
+							waypoints = {}
+							wpIndex = 1
+							hum:MoveTo(promptPos)
+							smoothFacePoint(myHrp, promptPos, 0.35)
+							holdInteractE(prompt, 0.7)
+							statusLbl.Text = "Trạng thái: Đang giữ E để mở cửa / leo xuống..."
+						end
+					else
+						-- Không có prompt E gần đây: tiếp tục đi bộ dò hướng ra ngoài
+						if lastPos and (myHrp.Position - lastPos).Magnitude < 0.8 then
+							hum.Jump = true
+							activeDestination = myHrp.Position + (myHrp.CFrame.LookVector * 18) + Vector3.new(math.random(-12, 12), 0, math.random(-12, 12))
+						elseif not activeDestination then
+							activeDestination = myHrp.Position + (myHrp.CFrame.LookVector * 18)
+						end
+						waypoints = computeWalkWaypoints(myHrp, activeDestination)
+						wpIndex = 1
+						statusLbl.Text = "Trạng thái: Đang đi bộ dò đường tìm Hydra..."
+					end
+					lastPos = myHrp.Position
 				end
 			else
 				stopMoving()
