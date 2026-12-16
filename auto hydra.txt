@@ -22,7 +22,7 @@ local Config = {
 
 local CONFIG_FILE = "ShadowHub_Eldforge_Config.json"
 local attackRange = 15
-local mineInteractDist = 6.5
+local mineInteractDist = 8.5
 
 -- Đọc / Lưu Config
 local function saveConfig()
@@ -202,9 +202,21 @@ local activeDestination = nil
 local currentBossHRP = nil
 local isAtGoalPos = false
 local isMiningHoldingF = false
-local lastMineHoldClock = 0
+local holdSessionId = 0
 local returningToSpawnToHop = false
 local hopStartedClock = 0
+
+local function releaseFKey()
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+	end)
+end
+
+local function pressFKey()
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+	end)
+end
 
 -- Bỏ cầm kiếm/vũ khí khi đi đào để khi giữ F game tự cầm cúp
 local function ensureNoSwordWhileMining(char, hum)
@@ -381,34 +393,58 @@ local function getHydraTarget()
 	return bestTarget
 end
 
--- Giữ phím F đào quặng
-local function holdFToMine(oreInfo)
-	if isMiningHoldingF or (os.clock() - lastMineHoldClock) < 0.2 then return end
-	if not oreInfo or not oreInfo.Prompt or not oreInfo.Prompt.Enabled then return end
+-- Kiểm tra lại khoảng cách tới quặng và giữ F để đào
+local function holdFNearOre(oreInfo)
+	if not oreInfo or not oreInfo.Part or not oreInfo.Part.Parent then return false end
+	if isMiningHoldingF then return true end
 
-	isMiningHoldingF = true
-	local holdDuration = 0.85
-	if type(oreInfo.Prompt.HoldDuration) == "number" and oreInfo.Prompt.HoldDuration > 0 then
-		holdDuration = math.max(0.55, oreInfo.Prompt.HoldDuration + 0.1)
+	local char = player.Character
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return false end
+
+	local distNow = (myHrp.Position - oreInfo.Part.Position).Magnitude
+	if distNow > (mineInteractDist + 2.5) then
+		return false
 	end
 
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+	isMiningHoldingF = true
+	holdSessionId = holdSessionId + 1
+	local currentSession = holdSessionId
+
+	local holdDuration = 0.9
+	if oreInfo.Prompt and type(oreInfo.Prompt.HoldDuration) == "number" and oreInfo.Prompt.HoldDuration > 0 then
+		holdDuration = math.max(0.6, oreInfo.Prompt.HoldDuration + 0.15)
+	end
+
+	pressFKey()
+
+	-- Chốt an toàn: luôn nhả F và mở khóa sau tối đa holdDuration + 0.35s
+	task.delay(holdDuration + 0.35, function()
+		if holdSessionId == currentSession then
+			releaseFKey()
+			isMiningHoldingF = false
+		end
 	end)
 
 	task.spawn(function()
 		local elapsed = 0
-		while elapsed < holdDuration and Config.autoMine and not returningToSpawnToHop do
-			if not oreInfo.Part or not oreInfo.Part.Parent or not oreInfo.Prompt or not oreInfo.Prompt.Parent or not oreInfo.Prompt.Enabled then
+		while elapsed < holdDuration and holdSessionId == currentSession and Config.autoMine and not returningToSpawnToHop do
+			local c = player.Character
+			local hrpNow = c and c:FindFirstChild("HumanoidRootPart")
+			if not hrpNow or not oreInfo.Part or not oreInfo.Part.Parent then
+				break
+			end
+			if (hrpNow.Position - oreInfo.Part.Position).Magnitude > (mineInteractDist + 3.0) then
+				break
+			end
+			if oreInfo.Prompt and (not oreInfo.Prompt.Parent or not oreInfo.Prompt.Enabled) then
 				break
 			end
 			task.wait(0.05)
 			elapsed = elapsed + 0.05
 		end
 
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-		end)
+		releaseFKey()
 
 		pcall(function()
 			if fireproximityprompt and oreInfo.Prompt and oreInfo.Prompt.Parent and oreInfo.Prompt.Enabled then
@@ -416,9 +452,12 @@ local function holdFToMine(oreInfo)
 			end
 		end)
 
-		lastMineHoldClock = os.clock()
-		isMiningHoldingF = false
+		if holdSessionId == currentSession then
+			isMiningHoldingF = false
+		end
 	end)
+
+	return true
 end
 
 -- Xoay mặt ngang mượt
@@ -427,7 +466,7 @@ local function smoothFacePoint(myHrp, targetPos, alpha)
 	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
 	if (flatLook - myHrp.Position).Magnitude > 0.1 then
 		local goalCFrame = CFrame.lookAt(myHrp.Position, flatLook)
-		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, alpha or 0.3)
+		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, alpha or 0.35)
 	end
 end
 
@@ -450,7 +489,6 @@ gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
--- Cục vuông bật/tắt menu (luôn hiển thị khi bật script)
 local toggleSquare = Instance.new("TextButton")
 toggleSquare.Name = "MenuToggleSquare"
 toggleSquare.Size = UDim2.new(0, 42, 0, 42)
@@ -474,7 +512,7 @@ main.Size = UDim2.new(0, 272, 0, 212)
 main.Position = UDim2.new(0, 64, 0.2, 0)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0
-main.Visible = false -- Luôn tắt menu khi mới bật script
+main.Visible = false
 main.Parent = gui
 Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
 
@@ -618,6 +656,7 @@ toggleSquare.MouseButton1Click:Connect(function()
 end)
 
 local function stopMoving()
+	holdSessionId = holdSessionId + 1
 	waypoints = {}
 	wpIndex = 1
 	activeDestination = nil
@@ -627,9 +666,7 @@ local function stopMoving()
 	returningToSpawnToHop = false
 	hopStartedClock = 0
 	setHiddenNoclip(false)
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-	end)
+	releaseFKey()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -661,6 +698,8 @@ hydraBtn.MouseButton1Click:Connect(function()
 	if Config.autoHydra then
 		Config.autoMine = false
 		returningToSpawnToHop = false
+		releaseFKey()
+		isMiningHoldingF = false
 		lastHydraScanClock = 0
 	else
 		stopMoving()
@@ -674,6 +713,7 @@ mineBtn.MouseButton1Click:Connect(function()
 	if Config.autoMine then
 		Config.autoHydra = false
 		returningToSpawnToHop = false
+		isAtGoalPos = false
 		lastOreScanClock = 0
 	else
 		stopMoving()
@@ -815,7 +855,7 @@ local function computeWalkWaypoints(myHrp, goalPos)
 	return {}
 end
 
--- Luồng điều khiển chính (nhịp 0.6s để giảm lag tối đa)
+-- Luồng điều khiển chính (nhịp 0.5s để kiểm tra lại gần quặng mượt mà)
 task.spawn(function()
 	while gui.Parent do
 		local char = player.Character
@@ -827,10 +867,9 @@ task.spawn(function()
 			if Config.autoHopNearPlayer and (Config.autoMine or returningToSpawnToHop) then
 				local nearPlr, plrName = hasNearbyPlayer(myHrp)
 				if nearPlr or returningToSpawnToHop then
+					releaseFKey()
 					isMiningHoldingF = false
-					pcall(function()
-						VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
-					end)
+					holdSessionId = holdSessionId + 1
 
 					if not returningToSpawnToHop then
 						returningToSpawnToHop = true
@@ -899,22 +938,21 @@ task.spawn(function()
 				if ore and ore.Part and ore.Part.Parent then
 					currentBossHRP = nil
 					local orePos = ore.Part.Position
-					local flatDist = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(orePos.X, 0, orePos.Z)).Magnitude
+					local distToOre = (myHrp.Position - orePos).Magnitude
 
-					if flatDist <= mineInteractDist then
+					if distToOre <= mineInteractDist then
 						isAtGoalPos = true
 						waypoints = {}
 						wpIndex = 1
-						hum:MoveTo(orePos)
 						smoothFacePoint(myHrp, orePos, 0.35)
-						holdFToMine(ore)
-						statusLbl.Text = "Đang giữ F đào " .. tostring(ore.Name) .. "..."
+						holdFNearOre(ore)
+						statusLbl.Text = string.format("Gần %s (%.1f) — Đang giữ F đào...", tostring(ore.Name), distToOre)
 					else
 						isAtGoalPos = false
 						activeDestination = orePos
 						waypoints = computeWalkWaypoints(myHrp, orePos)
 						wpIndex = 1
-						statusLbl.Text = string.format("Đang đi tới %s (%d studs)...", tostring(ore.Name), math.floor(flatDist))
+						statusLbl.Text = string.format("Đang đi tới %s (%d studs)...", tostring(ore.Name), math.floor(distToOre))
 					end
 				else
 					stopMoving()
@@ -930,6 +968,6 @@ task.spawn(function()
 			end
 		end
 
-		task.wait(0.6)
+		task.wait(0.5)
 	end
 end)
