@@ -23,6 +23,7 @@ local Config = {
 local CONFIG_FILE = "ShadowHub_Eldforge_Config.json"
 local attackRange = 15
 local mineInteractDist = 8.5
+local mineHoldSeconds = 1.15
 
 -- Đọc / Lưu Config
 local function saveConfig()
@@ -201,18 +202,28 @@ local wpIndex = 1
 local activeDestination = nil
 local currentBossHRP = nil
 local isAtGoalPos = false
-local isMiningHoldingF = false
-local holdSessionId = 0
+local isHoldingFNow = false
+local holdToken = 0
+local lockedOre = nil
 local returningToSpawnToHop = false
 local hopStartedClock = 0
 
-local function releaseFKey()
+local function releaseF()
+	if not isHoldingFNow then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+		end)
+		return
+	end
+	isHoldingFNow = false
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
 	end)
 end
 
-local function pressFKey()
+local function startHoldF()
+	if isHoldingFNow then return end
+	isHoldingFNow = true
 	pcall(function()
 		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
 	end)
@@ -265,6 +276,19 @@ local function findOrePartAndPrompt(oreObj)
 	end
 
 	return targetPart, prompt
+end
+
+local function isOreStillValid(oreInfo)
+	if not oreInfo or not oreInfo.Object or not oreInfo.Object.Parent then
+		return false
+	end
+	if not oreInfo.Part or not oreInfo.Part.Parent then
+		return false
+	end
+	if oreInfo.Prompt and (not oreInfo.Prompt.Parent or not oreInfo.Prompt.Enabled) then
+		return false
+	end
+	return true
 end
 
 local function refreshOreCache()
@@ -393,71 +417,57 @@ local function getHydraTarget()
 	return bestTarget
 end
 
--- Kiểm tra lại khoảng cách tới quặng và giữ F để đào
-local function holdFNearOre(oreInfo)
-	if not oreInfo or not oreInfo.Part or not oreInfo.Part.Parent then return false end
-	if isMiningHoldingF then return true end
-
-	local char = player.Character
-	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not myHrp then return false end
-
-	local distNow = (myHrp.Position - oreInfo.Part.Position).Magnitude
-	if distNow > (mineInteractDist + 2.5) then
+-- Đè giữ phím F liên tục (~1.15s hoặc tới khi cục quặng bể/mất)
+local function holdFUntilOreBreaksOrTimeout(oreInfo, statusLabel)
+	if not isOreStillValid(oreInfo) then
+		lockedOre = nil
+		releaseF()
 		return false
 	end
 
-	isMiningHoldingF = true
-	holdSessionId = holdSessionId + 1
-	local currentSession = holdSessionId
-
-	local holdDuration = 0.9
-	if oreInfo.Prompt and type(oreInfo.Prompt.HoldDuration) == "number" and oreInfo.Prompt.HoldDuration > 0 then
-		holdDuration = math.max(0.6, oreInfo.Prompt.HoldDuration + 0.15)
+	holdToken = holdToken + 1
+	local myToken = holdToken
+	local duration = mineHoldSeconds
+	if oreInfo.Prompt and type(oreInfo.Prompt.HoldDuration) == "number" and oreInfo.Prompt.HoldDuration > 0.2 then
+		duration = math.max(mineHoldSeconds, oreInfo.Prompt.HoldDuration + 0.2)
 	end
 
-	pressFKey()
+	startHoldF()
 
-	-- Chốt an toàn: luôn nhả F và mở khóa sau tối đa holdDuration + 0.35s
-	task.delay(holdDuration + 0.35, function()
-		if holdSessionId == currentSession then
-			releaseFKey()
-			isMiningHoldingF = false
-		end
-	end)
-
-	task.spawn(function()
-		local elapsed = 0
-		while elapsed < holdDuration and holdSessionId == currentSession and Config.autoMine and not returningToSpawnToHop do
-			local c = player.Character
-			local hrpNow = c and c:FindFirstChild("HumanoidRootPart")
-			if not hrpNow or not oreInfo.Part or not oreInfo.Part.Parent then
-				break
-			end
-			if (hrpNow.Position - oreInfo.Part.Position).Magnitude > (mineInteractDist + 3.0) then
-				break
-			end
-			if oreInfo.Prompt and (not oreInfo.Prompt.Parent or not oreInfo.Prompt.Enabled) then
-				break
-			end
-			task.wait(0.05)
-			elapsed = elapsed + 0.05
+	local elapsed = 0
+	while elapsed < duration and holdToken == myToken and Config.autoMine and not returningToSpawnToHop do
+		if not isOreStillValid(oreInfo) then
+			-- Cục quặng đã bể hoặc prompt tắt
+			releaseF()
+			lockedOre = nil
+			return true
 		end
 
-		releaseFKey()
+		local char = player.Character
+		local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not myHrp then break end
 
-		pcall(function()
-			if fireproximityprompt and oreInfo.Prompt and oreInfo.Prompt.Parent and oreInfo.Prompt.Enabled then
-				fireproximityprompt(oreInfo.Prompt)
-			end
-		end)
-
-		if holdSessionId == currentSession then
-			isMiningHoldingF = false
+		local distNow = (myHrp.Position - oreInfo.Part.Position).Magnitude
+		if distNow > (mineInteractDist + 3.0) then
+			break
 		end
-	end)
 
-	return true
+		if statusLabel then
+			statusLabel.Text = string.format("Đang đè giữ F đào %s (%.1fs)...", tostring(oreInfo.Name), math.max(0, duration - elapsed))
+		end
+
+		task.wait(0.05)
+		elapsed = elapsed + 0.05
+	end
+
+	releaseF()
+
+	if not isOreStillValid(oreInfo) then
+		lockedOre = nil
+		return true
+	end
+
+	return false
 end
 
 -- Xoay mặt ngang mượt
@@ -532,7 +542,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA + MINE (F) + HOP"
+title.Text = "SHADOW HUB | HYDRA + MINE (HOLD F) + HOP"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -656,17 +666,17 @@ toggleSquare.MouseButton1Click:Connect(function()
 end)
 
 local function stopMoving()
-	holdSessionId = holdSessionId + 1
+	holdToken = holdToken + 1
+	lockedOre = nil
 	waypoints = {}
 	wpIndex = 1
 	activeDestination = nil
 	currentBossHRP = nil
 	isAtGoalPos = false
-	isMiningHoldingF = false
 	returningToSpawnToHop = false
 	hopStartedClock = 0
 	setHiddenNoclip(false)
-	releaseFKey()
+	releaseF()
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -698,8 +708,8 @@ hydraBtn.MouseButton1Click:Connect(function()
 	if Config.autoHydra then
 		Config.autoMine = false
 		returningToSpawnToHop = false
-		releaseFKey()
-		isMiningHoldingF = false
+		lockedOre = nil
+		releaseF()
 		lastHydraScanClock = 0
 	else
 		stopMoving()
@@ -714,6 +724,7 @@ mineBtn.MouseButton1Click:Connect(function()
 		Config.autoHydra = false
 		returningToSpawnToHop = false
 		isAtGoalPos = false
+		lockedOre = nil
 		lastOreScanClock = 0
 	else
 		stopMoving()
@@ -855,7 +866,7 @@ local function computeWalkWaypoints(myHrp, goalPos)
 	return {}
 end
 
--- Luồng điều khiển chính (nhịp 0.5s để kiểm tra lại gần quặng mượt mà)
+-- Luồng điều khiển chính
 task.spawn(function()
 	while gui.Parent do
 		local char = player.Character
@@ -867,9 +878,8 @@ task.spawn(function()
 			if Config.autoHopNearPlayer and (Config.autoMine or returningToSpawnToHop) then
 				local nearPlr, plrName = hasNearbyPlayer(myHrp)
 				if nearPlr or returningToSpawnToHop then
-					releaseFKey()
-					isMiningHoldingF = false
-					holdSessionId = holdSessionId + 1
+					holdToken = holdToken + 1
+					releaseF()
 
 					if not returningToSpawnToHop then
 						returningToSpawnToHop = true
@@ -934,7 +944,13 @@ task.spawn(function()
 				end
 			elseif Config.autoMine then
 				ensureNoSwordWhileMining(char, hum)
-				local ore = getNearestTargetOre()
+
+				-- Giữ cố định 1 cục quặng cho tới khi bể hoặc mất
+				if not isOreStillValid(lockedOre) then
+					lockedOre = getNearestTargetOre()
+				end
+
+				local ore = lockedOre
 				if ore and ore.Part and ore.Part.Parent then
 					currentBossHRP = nil
 					local orePos = ore.Part.Position
@@ -945,29 +961,32 @@ task.spawn(function()
 						waypoints = {}
 						wpIndex = 1
 						smoothFacePoint(myHrp, orePos, 0.35)
-						holdFNearOre(ore)
-						statusLbl.Text = string.format("Gần %s (%.1f) — Đang giữ F đào...", tostring(ore.Name), distToOre)
+						holdFUntilOreBreaksOrTimeout(ore, statusLbl)
 					else
+						releaseF()
 						isAtGoalPos = false
 						activeDestination = orePos
 						waypoints = computeWalkWaypoints(myHrp, orePos)
 						wpIndex = 1
 						statusLbl.Text = string.format("Đang đi tới %s (%d studs)...", tostring(ore.Name), math.floor(distToOre))
+						task.wait(0.45)
 					end
 				else
+					releaseF()
 					stopMoving()
 					statusLbl.Text = "Đang quét EldriteOre / MithrilOre..."
+					task.wait(0.5)
 				end
 			else
 				stopMoving()
+				task.wait(0.5)
 			end
 		else
 			stopMoving()
 			if Config.autoHydra or Config.autoMine then
 				statusLbl.Text = "Đang đợi nhân vật hồi sinh..."
 			end
+			task.wait(0.5)
 		end
-
-		task.wait(0.5)
 	end
 end)
