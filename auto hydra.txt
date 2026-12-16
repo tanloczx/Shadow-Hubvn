@@ -1,0 +1,384 @@
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local PathfindingService = game:GetService("PathfindingService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+-- Cấu hình mặc định
+local autoHydraEnabled = false
+local behindDistance = 10 -- Khoảng cách đứng sau lưng Hydra (studs)
+local attackRange = 15    -- Tầm bắt đầu vung vũ khí đánh
+
+-- Tìm đúng model Hydra (Snake_... trong Mobs)
+local function getHydraTarget()
+	local mobsFolder = Workspace:FindFirstChild("Mobs")
+	local searchList = mobsFolder and mobsFolder:GetChildren() or Workspace:GetDescendants()
+
+	local bestTarget = nil
+	local bestDist = math.huge
+	local char = player.Character
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+
+	for _, obj in ipairs(searchList) do
+		if obj:IsA("Model") and not Players:GetPlayerFromCharacter(obj) then
+			local n = obj.Name:lower()
+			local family = tostring(obj:GetAttribute("NPCFamily") or ""):lower()
+
+			if n:match("^snake_%d+") or family == "snake" then
+				local hum = obj:FindFirstChildOfClass("Humanoid")
+				local monsterModel = obj:FindFirstChild("monsterModel")
+				local targetHrp = (monsterModel and monsterModel:FindFirstChild("HumanoidRootPart"))
+					or obj:FindFirstChild("HumanoidRootPart", true)
+					or (monsterModel and monsterModel:FindFirstChild("Torso"))
+					or obj:FindFirstChild("Torso", true)
+
+				if hum and hum.Health > 0 and targetHrp then
+					local dist = myHrp and (myHrp.Position - targetHrp.Position).Magnitude or 0
+					if dist < bestDist then
+						bestDist = dist
+						bestTarget = {
+							Model = obj,
+							Humanoid = hum,
+							HRP = targetHrp
+						}
+					end
+				end
+			end
+		end
+	end
+
+	return bestTarget
+end
+
+-- Xoay mặt ngang mượt về phía boss (không dịch chuyển vị trí)
+local function smoothFaceTarget(myHrp, targetPos)
+	if not myHrp then return end
+	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
+	if (flatLook - myHrp.Position).Magnitude > 0.1 then
+		local goalCFrame = CFrame.lookAt(myHrp.Position, flatLook)
+		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, 0.35)
+	end
+end
+
+-- Kích hoạt đánh thường bằng vũ khí đang cầm
+local function doAttack()
+	local char = player.Character
+	if not char then return end
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then
+		tool:Activate()
+	end
+end
+
+-- Di chuyển tự nhiên bằng Pathfinding + tự nhảy vượt vật cản
+local function moveNaturallyTo(hum, myHrp, destination, statusLabel)
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2.5,
+		AgentHeight = 5.5,
+		AgentCanJump = true,
+		AgentCanClimb = true,
+		WaypointSpacing = 4
+	})
+
+	local ok = pcall(function()
+		path:ComputeAsync(myHrp.Position, destination)
+	end)
+
+	if ok and path.Status == Enum.PathStatus.Success then
+		local waypoints = path:GetWaypoints()
+		for i = 2, #waypoints do
+			if not autoHydraEnabled then return end
+			local wp = waypoints[i]
+
+			if wp.Action == Enum.PathWaypointAction.Jump then
+				hum.Jump = true
+				if statusLabel then statusLabel.Text = "Trạng thái: Nhảy vượt chướng ngại vật..." end
+			else
+				if statusLabel then statusLabel.Text = "Trạng thái: AI đang tìm đường tới sau lưng..." end
+			end
+
+			hum:MoveTo(wp.Position)
+
+			local reached = false
+			local conn = hum.MoveToFinished:Connect(function(arrived)
+				reached = arrived
+			end)
+
+			local stepStart = os.clock()
+			local lastPos = myHrp.Position
+			while autoHydraEnabled and not reached and (os.clock() - stepStart) < 0.75 do
+				task.wait(0.08)
+				-- Nếu bị kẹt gờ đá thấp (di chuyển quá ít) thì tự nhảy lên
+				if (myHrp.Position - lastPos).Magnitude < 0.25 and (os.clock() - stepStart) > 0.35 then
+					hum.Jump = true
+				end
+				lastPos = myHrp.Position
+			end
+
+			if conn then conn:Disconnect() end
+			break -- Thoát sau 1 bước để vòng lặp chính cập nhật vị trí sau lưng mới nhất của Hydra
+		end
+	else
+		-- Trường hợp địa hình trống hoặc sát mục tiêu: đi bộ thẳng và tự nhảy nếu vướng
+		if statusLabel then statusLabel.Text = "Trạng thái: Đang áp sát sau lưng Hydra..." end
+		hum:MoveTo(destination)
+	end
+end
+
+-- Tạo GUI mini test AI Hydra
+local oldGui = game:GetService("CoreGui"):FindFirstChild("HydraAI_TestGUI")
+if oldGui then oldGui:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "HydraAI_TestGUI"
+gui.ResetOnSpawn = false
+pcall(function() gui.Parent = game:GetService("CoreGui") end)
+if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
+
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 265, 0, 138)
+main.Position = UDim2.new(0, 16, 0.32, 0)
+main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+main.BorderSizePixel = 0
+main.Parent = gui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 8)
+mainCorner.Parent = main
+
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(215, 38, 38)
+mainStroke.Thickness = 1.4
+mainStroke.Parent = main
+
+local top = Instance.new("Frame")
+top.Size = UDim2.new(1, 0, 0, 26)
+top.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+top.BorderSizePixel = 0
+top.Parent = main
+
+local topCorner = Instance.new("UICorner")
+topCorner.CornerRadius = UDim.new(0, 8)
+topCorner.Parent = top
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -34, 1, 0)
+title.Position = UDim2.new(0, 8, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "SHADOW HUB | HYDRA AI (WALK)"
+title.TextColor3 = Color3.fromRGB(255, 70, 70)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 11
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = top
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 20, 0, 18)
+closeBtn.Position = UDim2.new(1, -24, 0.5, -9)
+closeBtn.BackgroundColor3 = Color3.fromRGB(200, 35, 35)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 11
+closeBtn.Parent = top
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 4)
+closeCorner.Parent = closeBtn
+
+local alive = true
+closeBtn.MouseButton1Click:Connect(function()
+	autoHydraEnabled = false
+	alive = false
+	gui:Destroy()
+end)
+
+-- Kéo thả menu
+local dragging, dragInput, dragStart, startPos
+top.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+top.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -16, 0, 32)
+toggleBtn.Position = UDim2.new(0, 8, 0, 33)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
+toggleBtn.Text = "Auto AI Hydra: TẮT"
+toggleBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 12
+toggleBtn.Parent = main
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(0, 6)
+toggleCorner.Parent = toggleBtn
+
+-- Chỉnh khoảng cách đứng sau lưng
+local distFrame = Instance.new("Frame")
+distFrame.Size = UDim2.new(1, -16, 0, 26)
+distFrame.Position = UDim2.new(0, 8, 0, 71)
+distFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
+distFrame.BorderSizePixel = 0
+distFrame.Parent = main
+
+local distCorner = Instance.new("UICorner")
+distCorner.CornerRadius = UDim.new(0, 6)
+distCorner.Parent = distFrame
+
+local distLabel = Instance.new("TextLabel")
+distLabel.Size = UDim2.new(1, -76, 1, 0)
+distLabel.Position = UDim2.new(0, 8, 0, 0)
+distLabel.BackgroundTransparency = 1
+distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
+distLabel.TextColor3 = Color3.fromRGB(220, 220, 225)
+distLabel.Font = Enum.Font.GothamSemibold
+distLabel.TextSize = 11
+distLabel.TextXAlignment = Enum.TextXAlignment.Left
+distLabel.Parent = distFrame
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 28, 0, 20)
+minusBtn.Position = UDim2.new(1, -64, 0.5, -10)
+minusBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+minusBtn.Text = "-"
+minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 13
+minusBtn.Parent = distFrame
+Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 4)
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 28, 0, 20)
+plusBtn.Position = UDim2.new(1, -32, 0.5, -10)
+plusBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+plusBtn.Text = "+"
+plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 13
+plusBtn.Parent = distFrame
+Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 4)
+
+minusBtn.MouseButton1Click:Connect(function()
+	behindDistance = math.max(4, behindDistance - 2)
+	distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+	behindDistance = math.min(24, behindDistance + 2)
+	distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
+end)
+
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size = UDim2.new(1, -16, 0, 28)
+statusLbl.Position = UDim2.new(0, 8, 0, 103)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Text = "Trạng thái: Đang chờ bật..."
+statusLbl.TextColor3 = Color3.fromRGB(175, 175, 185)
+statusLbl.Font = Enum.Font.Gotham
+statusLbl.TextSize = 11
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statusLbl.TextWrapped = true
+statusLbl.Parent = main
+
+toggleBtn.MouseButton1Click:Connect(function()
+	autoHydraEnabled = not autoHydraEnabled
+	if autoHydraEnabled then
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 175, 85)
+		toggleBtn.Text = "Auto AI Hydra: BẬT"
+		statusLbl.Text = "Trạng thái: Đang quét tìm Hydra..."
+	else
+		toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
+		toggleBtn.Text = "Auto AI Hydra: TẮT"
+		statusLbl.Text = "Trạng thái: Đã tắt"
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if hum and hrp then
+			hum:MoveTo(hrp.Position) -- Dừng bước đi ngay lập tức
+		end
+	end
+end)
+
+-- Vòng lặp AI chính
+task.spawn(function()
+	local lastCheckPos = nil
+	local stuckTimer = 0
+
+	while alive and gui.Parent do
+		if autoHydraEnabled then
+			local char = player.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+
+			if hum and myHrp and hum.Health > 0 then
+				local target = getHydraTarget()
+
+				if target and target.HRP and target.Humanoid.Health > 0 then
+					local tHrp = target.HRP
+					-- Tính điểm đứng ngay phía sau lưng Hydra
+					local behindPos = tHrp.Position - (tHrp.CFrame.LookVector * behindDistance)
+					local goalPos = Vector3.new(behindPos.X, tHrp.Position.Y, behindPos.Z)
+
+					local distToBehind = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(goalPos.X, 0, goalPos.Z)).Magnitude
+					local distToBoss = (myHrp.Position - tHrp.Position).Magnitude
+
+					-- Kiểm tra chống kẹt khi đang di chuyển
+					if lastCheckPos and distToBehind > 4.5 then
+						if (myHrp.Position - lastCheckPos).Magnitude < 0.4 then
+							stuckTimer = stuckTimer + 0.15
+							if stuckTimer >= 0.9 then
+								hum.Jump = true
+								stuckTimer = 0
+							end
+						else
+							stuckTimer = 0
+						end
+					else
+						stuckTimer = 0
+					end
+					lastCheckPos = myHrp.Position
+
+					if distToBehind > 4.5 then
+						moveNaturallyTo(hum, myHrp, goalPos, statusLbl)
+					else
+						-- Đã đứng đúng sau lưng Hydra
+						hum:MoveTo(myHrp.Position)
+						smoothFaceTarget(myHrp, tHrp.Position)
+						statusLbl.Text = string.format("Đang đánh %s (HP: %d)", target.Model.Name, math.floor(target.Humanoid.Health))
+					end
+
+					if distToBoss <= attackRange then
+						smoothFaceTarget(myHrp, tHrp.Position)
+						doAttack()
+					end
+				else
+					statusLbl.Text = "Trạng thái: Chưa thấy Hydra sống gần đây..."
+					task.wait(0.6)
+				end
+			else
+				statusLbl.Text = "Trạng thái: Đang đợi nhân vật hồi sinh..."
+				task.wait(0.5)
+			end
+		end
+		task.wait(0.15)
+	end
+end)
