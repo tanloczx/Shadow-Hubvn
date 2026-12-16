@@ -11,7 +11,10 @@ local player = Players.LocalPlayer
 local autoHydraEnabled = false
 local behindDistance = 10
 local attackRange = 15
-local promptSearchRadius = 90
+local promptSearchRadius = 150
+
+-- Tọa độ chuẩn của cửa leo xuống (từ W1OrigCF của CraftPrompt trong DoubleIntensity)
+local DOOR_FALLBACK_POS = Vector3.new(-1520.52124, 737.535645, -194.181519)
 
 -- Trạng thái đường đi
 local waypoints = {}
@@ -89,81 +92,61 @@ local function getPromptWorldPosition(prompt)
 	return nil
 end
 
-local function isInsideMobsOrNpc(prompt)
-	local curr = prompt
-	while curr and curr ~= Workspace do
-		local nameLower = curr.Name:lower()
-		if nameLower == "mobs" or Players:GetPlayerFromCharacter(curr) then
-			return true
-		end
-		curr = curr.Parent
-	end
-	return false
-end
+-- Tìm đúng CraftPrompt / DoubleIntensity hoặc cửa leo xuống
+local function getTargetDoorPromptAndPos(myHrp)
+	if not myHrp then return nil, DOOR_FALLBACK_POS end
 
-local function scoreClimbDownPrompt(prompt)
-	local text = (tostring(prompt.ActionText or "") .. " " .. tostring(prompt.ObjectText or "") .. " " .. tostring(prompt.Name or "")):lower()
-	local score = 0
-	if text:find("leo", 1, true) then score = score + 20 end
-	if text:find("xuống", 1, true) then score = score + 20 end
-	if text:find("cửa", 1, true) or text:find("sập", 1, true) then score = score + 12 end
-	if text:find("down", 1, true) or text:find("climb", 1, true) or text:find("hatch", 1, true) or text:find("trap", 1, true) then
-		score = score + 15
-	end
-	return score
-end
-
--- Tìm đúng cửa sập / điểm giữ E để leo xuống
-local function getClimbDownDoorPrompt(myHrp)
-	if not myHrp then return nil, nil end
-
-	local bestDoorPrompt = nil
-	local bestDoorPos = nil
-	local bestDoorRank = -1
-	local bestDoorDist = promptSearchRadius
-
-	local fallbackPrompt = nil
-	local fallbackPos = nil
-	local fallbackDist = promptSearchRadius
+	local bestPrompt = nil
+	local bestPos = nil
+	local bestScore = -1
+	local bestDist = math.huge
 
 	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled and not isInsideMobsOrNpc(desc) then
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
 			local pos = getPromptWorldPosition(desc)
-			if pos then
-				local dist = (myHrp.Position - pos).Magnitude
+			local pName = desc.Name:lower()
+			local parentName = desc.Parent and desc.Parent.Name:lower() or ""
+			local actionText = tostring(desc.ActionText or ""):lower()
+			local objectText = tostring(desc.ObjectText or ""):lower()
+
+			local score = 0
+			if pName:find("craftprompt", 1, true) or parentName:find("doubleintensity", 1, true) then
+				score = score + 100
+			end
+			if actionText:find("leo", 1, true) or actionText:find("xuống", 1, true) or objectText:find("cửa", 1, true) or objectText:find("sập", 1, true) then
+				score = score + 40
+			end
+
+			if score > 0 then
+				local targetPos = pos or DOOR_FALLBACK_POS
+				local dist = (myHrp.Position - targetPos).Magnitude
 				if dist <= promptSearchRadius then
-					local score = scoreClimbDownPrompt(desc)
-					if score > 0 then
-						if score > bestDoorRank or (score == bestDoorRank and dist < bestDoorDist) then
-							bestDoorRank = score
-							bestDoorDist = dist
-							bestDoorPrompt = desc
-							bestDoorPos = pos
-						end
-					elseif dist < fallbackDist then
-						fallbackDist = dist
-						fallbackPrompt = desc
-						fallbackPos = pos
+					if score > bestScore or (score == bestScore and dist < bestDist) then
+						bestScore = score
+						bestDist = dist
+						bestPrompt = desc
+						bestPos = targetPos
 					end
 				end
 			end
 		end
 	end
 
-	if bestDoorPrompt and bestDoorPos then
-		return bestDoorPrompt, bestDoorPos
+	if bestPos then
+		return bestPrompt, bestPos
 	end
-	return fallbackPrompt, fallbackPos
+
+	return nil, DOOR_FALLBACK_POS
 end
 
--- Giữ phím E đúng ngay tại cửa sập
+-- Giữ phím E đúng ngay tại cửa leo xuống
 local function holdEAtDoor(prompt)
 	if isHoldingE or (os.clock() - lastHoldEndClock) < 0.35 then return end
 	isHoldingE = true
 
-	local holdDuration = 0.85
+	local holdDuration = 0.9
 	if prompt and type(prompt.HoldDuration) == "number" and prompt.HoldDuration > 0 then
-		holdDuration = math.max(0.6, prompt.HoldDuration + 0.2)
+		holdDuration = math.max(0.7, prompt.HoldDuration + 0.25)
 	end
 
 	pcall(function()
@@ -266,7 +249,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI + DOOR"
+title.Text = "SHADOW HUB | HYDRA AI + CRAFTDOOR"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -565,38 +548,26 @@ task.spawn(function()
 						doAttack()
 					end
 				else
-					-- Chưa thấy Hydra: ưu tiên đi đúng ngay tới cửa sập / điểm leo xuống rồi giữ E
+					-- Chưa thấy Hydra: đi bộ tới đúng cửa (CraftPrompt / DoubleIntensity hoặc tọa độ W1OrigCF) rồi giữ E
 					isAtBehindPos = false
 					currentBossHRP = nil
 
-					local doorPrompt, doorPos = getClimbDownDoorPrompt(myHrp)
-					if doorPrompt and doorPos then
-						local distToDoor = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(doorPos.X, 0, doorPos.Z)).Magnitude
-						if distToDoor > 3.6 then
-							activeDestination = doorPos
-							waypoints = computeWalkWaypoints(myHrp, doorPos)
-							wpIndex = 1
-							statusLbl.Text = "Trạng thái: Đang chạy tới đúng cửa sập..."
-						else
-							waypoints = {}
-							wpIndex = 1
-							activeDestination = doorPos
-							hum:MoveTo(doorPos)
-							smoothFacePoint(myHrp, doorPos, 0.4)
-							holdEAtDoor(doorPrompt)
-							statusLbl.Text = "Trạng thái: Đã tới cửa sập — Đang giữ E leo xuống..."
-						end
-					else
-						-- Không tìm thấy cửa sập gần đó: đi bộ dò hướng ra ngoài
-						if lastPos and (myHrp.Position - lastPos).Magnitude < 0.8 then
-							hum.Jump = true
-							activeDestination = myHrp.Position + (myHrp.CFrame.LookVector * 18) + Vector3.new(math.random(-12, 12), 0, math.random(-12, 12))
-						elseif not activeDestination then
-							activeDestination = myHrp.Position + (myHrp.CFrame.LookVector * 18)
-						end
-						waypoints = computeWalkWaypoints(myHrp, activeDestination)
+					local doorPrompt, doorPos = getTargetDoorPromptAndPos(myHrp)
+					local distToDoor = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(doorPos.X, 0, doorPos.Z)).Magnitude
+
+					if distToDoor > 3.6 then
+						activeDestination = doorPos
+						waypoints = computeWalkWaypoints(myHrp, doorPos)
 						wpIndex = 1
-						statusLbl.Text = "Trạng thái: Đang đi bộ dò đường tìm Hydra..."
+						statusLbl.Text = "Trạng thái: Đang đi tới đúng cửa leo xuống..."
+					else
+						waypoints = {}
+						wpIndex = 1
+						activeDestination = doorPos
+						hum:MoveTo(doorPos)
+						smoothFacePoint(myHrp, doorPos, 0.4)
+						holdEAtDoor(doorPrompt)
+						statusLbl.Text = "Trạng thái: Đã tới cửa — Đang giữ E leo xuống..."
 					end
 					lastPos = myHrp.Position
 				end
