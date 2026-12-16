@@ -3,31 +3,140 @@ local Workspace = game:GetService("Workspace")
 local PathfindingService = game:GetService("PathfindingService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = game:GetService("VirtualUser")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 
 local player = Players.LocalPlayer
 
--- Cấu hình
-local autoHydraEnabled = false
-local noFallDamageEnabled = true -- Bù máu khi rơi cao (không đổi vận tốc rơi để tránh giống bay)
-local behindDistance = 10
-local attackRange = 15
+-- Cấu hình mặc định
+local Config = {
+	autoHydra = false,
+	autoMine = false,
+	autoHopNearPlayer = false,
+	antiAfk = true,
+	behindDistance = 10,
+	playerAvoidRadius = 25
+}
 
--- Trạng thái đường đi
+local CONFIG_FILE = "ShadowHub_Eldforge_Config.json"
+local attackRange = 15
+local mineInteractDist = 6.5
+
+-- Đọc / Lưu Config
+local function saveConfig()
+	pcall(function()
+		if writefile then
+			writefile(CONFIG_FILE, HttpService:JSONEncode(Config))
+		end
+	end)
+end
+
+local function loadConfig()
+	pcall(function()
+		if isfile and readfile and isfile(CONFIG_FILE) then
+			local raw = readfile(CONFIG_FILE)
+			local decoded = HttpService:JSONDecode(raw)
+			if type(decoded) == "table" then
+				for k, v in pairs(decoded) do
+					if Config[k] ~= nil then
+						Config[k] = v
+					end
+				end
+			end
+		end
+	end)
+end
+
+loadConfig()
+
+-- Anti-AFK ẩn tự động
+player.Idled:Connect(function()
+	if not Config.antiAfk then return end
+	pcall(function()
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
+	end)
+end)
+
+-- Server Hop sang server ít người khi có player đứng sát bên
+local isHoppingServer = false
+local function hopToLowPopServer()
+	if isHoppingServer then return end
+	isHoppingServer = true
+
+	local placeId = game.PlaceId
+	local jobId = game.JobId
+	local targetServerId = nil
+
+	pcall(function()
+		local cursor = ""
+		local bestPlayers = math.huge
+
+		for _ = 1, 4 do
+			local url = string.format(
+				"https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100%s",
+				placeId,
+				cursor ~= "" and ("&cursor=" .. cursor) or ""
+			)
+			local resp = game:HttpGet(url)
+			local data = HttpService:JSONDecode(resp)
+			if data and type(data.data) == "table" then
+				for _, srv in ipairs(data.data) do
+					local playing = tonumber(srv.playing) or 0
+					local maxPlayers = tonumber(srv.maxPlayers) or 0
+					if srv.id ~= jobId and playing > 0 and playing < maxPlayers and playing < bestPlayers then
+						bestPlayers = playing
+						targetServerId = srv.id
+					end
+				end
+			end
+			if data and data.nextPageCursor and data.nextPageCursor ~= "" then
+				cursor = data.nextPageCursor
+			else
+				break
+			end
+		end
+	end)
+
+	pcall(function()
+		if targetServerId then
+			TeleportService:TeleportToPlaceInstance(placeId, targetServerId, player)
+		else
+			TeleportService:Teleport(placeId, player)
+		end
+	end)
+
+	task.delay(6, function()
+		isHoppingServer = false
+	end)
+end
+
+local function hasNearbyPlayer(myHrp)
+	if not myHrp then return false, nil end
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and plr.Character then
+			local otherHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+			if otherHrp and (otherHrp.Position - myHrp.Position).Magnitude <= Config.playerAvoidRadius then
+				return true, plr.Name
+			end
+		end
+	end
+	return false, nil
+end
+
+-- Trạng thái di chuyển & đào quặng
 local waypoints = {}
 local wpIndex = 1
 local activeDestination = nil
 local currentBossHRP = nil
-local isAtBehindPos = false
+local isAtGoalPos = false
+local isMiningHoldingE = false
+local lastMineHoldClock = 0
+local sidestepOffset = Vector3.zero
 
--- Trạng thái theo dõi rơi cao (không đụng AssemblyLinearVelocity)
-local wasFalling = false
-local fallStartY = nil
-local safeHealthBeforeFall = nil
-local recentLandClock = 0
-local healthConn = nil
-local stateConn = nil
-
--- Quét Hydra siêu xa trên toàn bộ Workspace (không giới hạn khoảng cách)
+-- Quét Hydra (Snake_...)
 local function getHydraTarget()
 	local bestTarget = nil
 	local bestDist = math.huge
@@ -68,7 +177,114 @@ local function getHydraTarget()
 	return bestTarget
 end
 
--- Xoay mặt ngang mượt về phía boss khi đứng đánh
+-- Chỉ quét đúng 2 loại quặng: EldriteOre và MithrilOre
+local function isTargetOreName(nameLower)
+	return nameLower == "eldriteore" or nameLower == "mithrilore"
+		or nameLower:find("eldriteore", 1, true) ~= nil
+		or nameLower:find("mithrilore", 1, true) ~= nil
+end
+
+local function findOrePartAndPrompt(oreObj)
+	local targetPart = nil
+	local prompt = nil
+
+	if oreObj:IsA("BasePart") then
+		targetPart = oreObj
+	elseif oreObj:IsA("Model") then
+		targetPart = oreObj:FindFirstChild("Root")
+			or oreObj.PrimaryPart
+			or oreObj:FindFirstChildWhichIsA("BasePart", true)
+	end
+
+	for _, desc in ipairs(oreObj:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") and desc.Enabled then
+			prompt = desc
+			if not targetPart and desc.Parent and desc.Parent:IsA("BasePart") then
+				targetPart = desc.Parent
+			end
+			break
+		end
+	end
+
+	return targetPart, prompt
+end
+
+local function getNearestTargetOre()
+	local char = player.Character
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not myHrp then return nil end
+
+	local bestOre = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if (obj:IsA("Model") or obj:IsA("BasePart")) and not Players:GetPlayerFromCharacter(obj) then
+			local nLower = obj.Name:lower()
+			if isTargetOreName(nLower) then
+				local part, prompt = findOrePartAndPrompt(obj)
+				-- Bỏ qua quặng đã mất prompt hoặc không còn part (đã bị đào xong)
+				if part and part.Parent and prompt and prompt.Enabled then
+					local dist = (myHrp.Position - part.Position).Magnitude
+					if dist < bestDist then
+						bestDist = dist
+						bestOre = {
+							Object = obj,
+							Name = obj.Name,
+							Part = part,
+							Prompt = prompt,
+							Distance = dist
+						}
+					end
+				end
+			end
+		end
+	end
+
+	return bestOre
+end
+
+-- Giữ E đào quặng cho tới khi xong hoặc quặng biến mất
+local function holdEToMine(oreInfo)
+	if isMiningHoldingE or (os.clock() - lastMineHoldClock) < 0.25 then return end
+	if not oreInfo or not oreInfo.Prompt or not oreInfo.Prompt.Enabled then return end
+
+	isMiningHoldingE = true
+	local holdDuration = 0.8
+	if type(oreInfo.Prompt.HoldDuration) == "number" and oreInfo.Prompt.HoldDuration > 0 then
+		holdDuration = math.max(0.5, oreInfo.Prompt.HoldDuration + 0.15)
+	end
+
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+	end)
+
+	task.spawn(function()
+		local elapsed = 0
+		while elapsed < holdDuration and Config.autoMine and alive do
+			-- Nếu cục quặng biến mất hoặc prompt tắt (đã đào xong) thì dừng giữ E ngay để quét cục kế tiếp
+			if not oreInfo.Part or not oreInfo.Part.Parent or not oreInfo.Prompt or not oreInfo.Prompt.Parent or not oreInfo.Prompt.Enabled then
+				break
+			end
+			task.wait(0.05)
+			elapsed = elapsed + 0.05
+		end
+
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+		end)
+
+		pcall(function()
+			if fireproximityprompt and oreInfo.Prompt and oreInfo.Prompt.Parent and oreInfo.Prompt.Enabled then
+				fireproximityprompt(oreInfo.Prompt)
+			end
+		end)
+
+		lastMineHoldClock = os.clock()
+		isMiningHoldingE = false
+	end)
+end
+
+-- Xoay mặt ngang mượt
 local function smoothFacePoint(myHrp, targetPos, alpha)
 	if not myHrp or not targetPos then return end
 	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
@@ -78,19 +294,18 @@ local function smoothFacePoint(myHrp, targetPos, alpha)
 	end
 end
 
--- Bắn tia Raycast tầm thấp phía trước chân để tự nhảy qua gờ/vật cản
+-- Cảm biến vật cản phía trước để nhảy qua gờ/cửa thấp
 local function checkObstacleAhead(char, myHrp)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Exclude
 	params.FilterDescendantsInstances = { char }
 
-	local origin = myHrp.Position - Vector3.new(0, 1.5, 0)
-	local direction = myHrp.CFrame.LookVector * 4.5
+	local origin = myHrp.Position - Vector3.new(0, 1.4, 0)
+	local direction = myHrp.CFrame.LookVector * 4.2
 	local hit = Workspace:Raycast(origin, direction, params)
 	return hit ~= nil
 end
 
--- Kích hoạt đánh thường
 local function doAttack()
 	local char = player.Character
 	if not char then return end
@@ -100,72 +315,19 @@ local function doAttack()
 	end
 end
 
--- Gắn theo dõi rơi & máu cho nhân vật (rơi tự nhiên 100%, không chỉnh vận tốc rơi)
-local function bindCharacterFallGuard(char)
-	if healthConn then healthConn:Disconnect() healthConn = nil end
-	if stateConn then stateConn:Disconnect() stateConn = nil end
-
-	wasFalling = false
-	fallStartY = nil
-	safeHealthBeforeFall = nil
-
-	local hum = char:WaitForChild("Humanoid", 10)
-	local hrp = char:WaitForChild("HumanoidRootPart", 10)
-	if not hum or not hrp then return end
-
-	safeHealthBeforeFall = hum.Health
-
-	stateConn = hum.StateChanged:Connect(function(_, newState)
-		if not noFallDamageEnabled or hum.Health <= 0 then return end
-		if newState == Enum.HumanoidStateType.Freefall then
-			if not wasFalling then
-				wasFalling = true
-				fallStartY = hrp.Position.Y
-				safeHealthBeforeFall = math.max(safeHealthBeforeFall or hum.Health, hum.Health)
-			end
-		elseif newState == Enum.HumanoidStateType.Landed then
-			recentLandClock = os.clock()
-			local droppedHeight = fallStartY and (fallStartY - hrp.Position.Y) or 0
-			if wasFalling and droppedHeight > 10 and safeHealthBeforeFall and hum.Health < safeHealthBeforeFall then
-				hum.Health = math.min(hum.MaxHealth, safeHealthBeforeFall)
-			end
-			wasFalling = false
-			fallStartY = nil
-			safeHealthBeforeFall = hum.Health
-		end
-	end)
-
-	healthConn = hum.HealthChanged:Connect(function(newHealth)
-		if not noFallDamageEnabled or newHealth <= 0 then return end
-		local inFallWindow = wasFalling or ((os.clock() - recentLandClock) <= 0.35)
-		local droppedHeight = (hrp and fallStartY) and (fallStartY - hrp.Position.Y) or 0
-
-		if inFallWindow and droppedHeight > 10 and safeHealthBeforeFall and newHealth < safeHealthBeforeFall then
-			hum.Health = math.min(hum.MaxHealth, safeHealthBeforeFall)
-		elseif not wasFalling and (os.clock() - recentLandClock) > 0.35 then
-			safeHealthBeforeFall = newHealth
-		end
-	end)
-end
-
-if player.Character then
-	bindCharacterFallGuard(player.Character)
-end
-player.CharacterAdded:Connect(bindCharacterFallGuard)
-
--- GUI mini test AI Hydra
-local oldGui = game:GetService("CoreGui"):FindFirstChild("HydraAI_TestGUI")
+-- GUI gọn nhẹ + Config lưu tự động
+local oldGui = game:GetService("CoreGui"):FindFirstChild("ShadowHub_HydraMineGUI")
 if oldGui then oldGui:Destroy() end
 
 local gui = Instance.new("ScreenGui")
-gui.Name = "HydraAI_TestGUI"
+gui.Name = "ShadowHub_HydraMineGUI"
 gui.ResetOnSpawn = false
 pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 265, 0, 166)
-main.Position = UDim2.new(0, 16, 0.30, 0)
+main.Size = UDim2.new(0, 272, 0, 212)
+main.Position = UDim2.new(0, 14, 0.25, 0)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -187,7 +349,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI (FAR SCAN)"
+title.Text = "SHADOW HUB | HYDRA + MINE + HOP"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -207,42 +369,50 @@ Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 4)
 
 local alive = true
 
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(1, -16, 0, 30)
-toggleBtn.Position = UDim2.new(0, 8, 0, 32)
-toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
-toggleBtn.Text = "Auto AI Hydra: TẮT"
-toggleBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
-toggleBtn.Font = Enum.Font.GothamBold
-toggleBtn.TextSize = 12
-toggleBtn.Parent = main
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
+-- Nút 1: Auto AI Hydra
+local hydraBtn = Instance.new("TextButton")
+hydraBtn.Size = UDim2.new(0.5, -12, 0, 28)
+hydraBtn.Position = UDim2.new(0, 8, 0, 32)
+hydraBtn.Font = Enum.Font.GothamBold
+hydraBtn.TextSize = 11
+hydraBtn.TextColor3 = Color3.fromRGB(245, 245, 250)
+hydraBtn.Parent = main
+Instance.new("UICorner", hydraBtn).CornerRadius = UDim.new(0, 6)
 
-local fallBtn = Instance.new("TextButton")
-fallBtn.Size = UDim2.new(1, -16, 0, 26)
-fallBtn.Position = UDim2.new(0, 8, 0, 67)
-fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
-fallBtn.Text = "Bù máu té cao: BẬT (Rơi thường)"
-fallBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-fallBtn.Font = Enum.Font.GothamBold
-fallBtn.TextSize = 11
-fallBtn.Parent = main
-Instance.new("UICorner", fallBtn).CornerRadius = UDim.new(0, 6)
+-- Nút 2: Auto Mine (EldriteOre & MithrilOre)
+local mineBtn = Instance.new("TextButton")
+mineBtn.Size = UDim2.new(0.5, -12, 0, 28)
+mineBtn.Position = UDim2.new(0.5, 4, 0, 32)
+mineBtn.Font = Enum.Font.GothamBold
+mineBtn.TextSize = 11
+mineBtn.TextColor3 = Color3.fromRGB(245, 245, 250)
+mineBtn.Parent = main
+Instance.new("UICorner", mineBtn).CornerRadius = UDim.new(0, 6)
 
-fallBtn.MouseButton1Click:Connect(function()
-	noFallDamageEnabled = not noFallDamageEnabled
-	if noFallDamageEnabled then
-		fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
-		fallBtn.Text = "Bù máu té cao: BẬT (Rơi thường)"
-	else
-		fallBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
-		fallBtn.Text = "Bù máu té cao: TẮT"
-	end
-end)
+-- Nút 3: Hop server khi có player kế bên
+local hopBtn = Instance.new("TextButton")
+hopBtn.Size = UDim2.new(0.5, -12, 0, 26)
+hopBtn.Position = UDim2.new(0, 8, 0, 65)
+hopBtn.Font = Enum.Font.GothamBold
+hopBtn.TextSize = 10
+hopBtn.TextColor3 = Color3.fromRGB(245, 245, 250)
+hopBtn.Parent = main
+Instance.new("UICorner", hopBtn).CornerRadius = UDim.new(0, 6)
 
+-- Nút 4: Anti-AFK ẩn
+local afkBtn = Instance.new("TextButton")
+afkBtn.Size = UDim2.new(0.5, -12, 0, 26)
+afkBtn.Position = UDim2.new(0.5, 4, 0, 65)
+afkBtn.Font = Enum.Font.GothamBold
+afkBtn.TextSize = 10
+afkBtn.TextColor3 = Color3.fromRGB(245, 245, 250)
+afkBtn.Parent = main
+Instance.new("UICorner", afkBtn).CornerRadius = UDim.new(0, 6)
+
+-- Chỉnh khoảng cách sau lưng Hydra
 local distFrame = Instance.new("Frame")
 distFrame.Size = UDim2.new(1, -16, 0, 26)
-distFrame.Position = UDim2.new(0, 8, 0, 98)
+distFrame.Position = UDim2.new(0, 8, 0, 96)
 distFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 distFrame.BorderSizePixel = 0
 distFrame.Parent = main
@@ -252,7 +422,6 @@ local distLabel = Instance.new("TextLabel")
 distLabel.Size = UDim2.new(1, -76, 1, 0)
 distLabel.Position = UDim2.new(0, 8, 0, 0)
 distLabel.BackgroundTransparency = 1
-distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
 distLabel.TextColor3 = Color3.fromRGB(220, 220, 225)
 distLabel.Font = Enum.Font.GothamSemibold
 distLabel.TextSize = 11
@@ -281,27 +450,100 @@ plusBtn.TextSize = 13
 plusBtn.Parent = distFrame
 Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 4)
 
-minusBtn.MouseButton1Click:Connect(function()
-	behindDistance = math.max(4, behindDistance - 2)
-	distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
-end)
-
-plusBtn.MouseButton1Click:Connect(function()
-	behindDistance = math.min(24, behindDistance + 2)
-	distLabel.Text = "Sau lưng Hydra: " .. tostring(behindDistance) .. " studs"
-end)
-
 local statusLbl = Instance.new("TextLabel")
-statusLbl.Size = UDim2.new(1, -16, 0, 28)
-statusLbl.Position = UDim2.new(0, 8, 0, 130)
+statusLbl.Size = UDim2.new(1, -16, 0, 34)
+statusLbl.Position = UDim2.new(0, 8, 0, 127)
 statusLbl.BackgroundTransparency = 1
-statusLbl.Text = "Trạng thái: Đang chờ bật..."
-statusLbl.TextColor3 = Color3.fromRGB(175, 175, 185)
+statusLbl.Text = "Trạng thái: Đã tải config..."
+statusLbl.TextColor3 = Color3.fromRGB(185, 185, 195)
 statusLbl.Font = Enum.Font.Gotham
 statusLbl.TextSize = 11
 statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 statusLbl.TextWrapped = true
 statusLbl.Parent = main
+
+local function stopMoving()
+	waypoints = {}
+	wpIndex = 1
+	activeDestination = nil
+	currentBossHRP = nil
+	isAtGoalPos = false
+	sidestepOffset = Vector3.zero
+	isMiningHoldingE = false
+	pcall(function()
+		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+	end)
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hum and hrp then
+		hum:MoveTo(hrp.Position)
+	end
+end
+
+local function refreshButtonsUI()
+	hydraBtn.BackgroundColor3 = Config.autoHydra and Color3.fromRGB(35, 175, 85) or Color3.fromRGB(38, 38, 46)
+	hydraBtn.Text = "AI Hydra: " .. (Config.autoHydra and "BẬT" or "TẮT")
+
+	mineBtn.BackgroundColor3 = Config.autoMine and Color3.fromRGB(35, 130, 200) or Color3.fromRGB(38, 38, 46)
+	mineBtn.Text = "Auto Mine: " .. (Config.autoMine and "BẬT" or "TẮT")
+
+	hopBtn.BackgroundColor3 = Config.autoHopNearPlayer and Color3.fromRGB(195, 125, 25) or Color3.fromRGB(38, 38, 46)
+	hopBtn.Text = "Né Player Hop: " .. (Config.autoHopNearPlayer and "BẬT" or "TẮT")
+
+	afkBtn.BackgroundColor3 = Config.antiAfk and Color3.fromRGB(115, 65, 195) or Color3.fromRGB(38, 38, 46)
+	afkBtn.Text = "Anti-AFK: " .. (Config.antiAfk and "BẬT" or "TẮT")
+
+	distLabel.Text = "Sau lưng Hydra: " .. tostring(Config.behindDistance) .. " studs"
+end
+
+refreshButtonsUI()
+
+hydraBtn.MouseButton1Click:Connect(function()
+	Config.autoHydra = not Config.autoHydra
+	if Config.autoHydra then
+		Config.autoMine = false
+	else
+		stopMoving()
+	end
+	refreshButtonsUI()
+	saveConfig()
+end)
+
+mineBtn.MouseButton1Click:Connect(function()
+	Config.autoMine = not Config.autoMine
+	if Config.autoMine then
+		Config.autoHydra = false
+	else
+		stopMoving()
+	end
+	refreshButtonsUI()
+	saveConfig()
+end)
+
+hopBtn.MouseButton1Click:Connect(function()
+	Config.autoHopNearPlayer = not Config.autoHopNearPlayer
+	refreshButtonsUI()
+	saveConfig()
+end)
+
+afkBtn.MouseButton1Click:Connect(function()
+	Config.antiAfk = not Config.antiAfk
+	refreshButtonsUI()
+	saveConfig()
+end)
+
+minusBtn.MouseButton1Click:Connect(function()
+	Config.behindDistance = math.max(4, Config.behindDistance - 2)
+	refreshButtonsUI()
+	saveConfig()
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+	Config.behindDistance = math.min(24, Config.behindDistance + 2)
+	refreshButtonsUI()
+	saveConfig()
+end)
 
 -- Kéo thả menu
 local dragging, dragInput, dragStart, startPos
@@ -327,35 +569,7 @@ UserInputService.InputChanged:Connect(function(input)
 	end
 end)
 
-local function stopMoving()
-	waypoints = {}
-	wpIndex = 1
-	activeDestination = nil
-	currentBossHRP = nil
-	isAtBehindPos = false
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if hum and hrp then
-		hum:MoveTo(hrp.Position)
-	end
-end
-
-toggleBtn.MouseButton1Click:Connect(function()
-	autoHydraEnabled = not autoHydraEnabled
-	if autoHydraEnabled then
-		toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 175, 85)
-		toggleBtn.Text = "Auto AI Hydra: BẬT"
-		statusLbl.Text = "Trạng thái: Đang quét Hydra toàn map..."
-	else
-		toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
-		toggleBtn.Text = "Auto AI Hydra: TẮT"
-		statusLbl.Text = "Trạng thái: Đã tắt"
-		stopMoving()
-	end
-end)
-
--- Vòng lặp duy trì lệnh MoveTo liên tục
+-- Vòng lặp MoveTo liên tục + nhảy qua vật cản/cửa hẹp
 local stepConn
 local lastMoveIssue = 0
 stepConn = RunService.Heartbeat:Connect(function()
@@ -363,15 +577,15 @@ stepConn = RunService.Heartbeat:Connect(function()
 		if stepConn then stepConn:Disconnect() end
 		return
 	end
-	if not autoHydraEnabled then return end
+	if not Config.autoHydra and not Config.autoMine then return end
 
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not hum or not myHrp or hum.Health <= 0 then return end
 
-	if isAtBehindPos then
-		if currentBossHRP and currentBossHRP.Parent then
+	if isAtGoalPos then
+		if Config.autoHydra and currentBossHRP and currentBossHRP.Parent then
 			smoothFacePoint(myHrp, currentBossHRP.Position, 0.3)
 		end
 		return
@@ -394,35 +608,35 @@ stepConn = RunService.Heartbeat:Connect(function()
 	end
 
 	if nextTargetPoint then
-		if checkObstacleAhead(char, myHrp) then
+		local finalPoint = nextTargetPoint + sidestepOffset
+		if not isMiningHoldingE and checkObstacleAhead(char, myHrp) then
 			hum.Jump = true
 		end
 
 		if (os.clock() - lastMoveIssue) >= 0.15 then
 			lastMoveIssue = os.clock()
-			hum:MoveTo(nextTargetPoint)
+			hum:MoveTo(finalPoint)
 		end
 	end
 end)
 
 closeBtn.MouseButton1Click:Connect(function()
-	autoHydraEnabled = false
+	Config.autoHydra = false
+	Config.autoMine = false
 	alive = false
 	stopMoving()
 	if stepConn then stepConn:Disconnect() end
-	if healthConn then healthConn:Disconnect() end
-	if stateConn then stateConn:Disconnect() end
 	gui:Destroy()
 end)
 
--- Tính đường Pathfinding tới tọa độ đích
+-- Pathfinding bán kính gọn để luồn lách qua cửa hẹp trong hang
 local function computeWalkWaypoints(myHrp, goalPos)
 	local path = PathfindingService:CreatePath({
-		AgentRadius = 2.5,
-		AgentHeight = 5.5,
+		AgentRadius = 1.9,
+		AgentHeight = 5.2,
 		AgentCanJump = true,
 		AgentCanClimb = true,
-		WaypointSpacing = 6
+		WaypointSpacing = 5
 	})
 
 	local ok = pcall(function()
@@ -434,7 +648,7 @@ local function computeWalkWaypoints(myHrp, goalPos)
 		local filtered = {}
 		for i = 2, #rawWps do
 			local d = (Vector3.new(rawWps[i].Position.X, 0, rawWps[i].Position.Z) - Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z)).Magnitude
-			if d > 4.5 or i == #rawWps then
+			if d > 4.2 or i == #rawWps then
 				table.insert(filtered, rawWps[i])
 			end
 		end
@@ -449,18 +663,30 @@ task.spawn(function()
 	local stuckCounter = 0
 
 	while alive and gui.Parent do
-		if autoHydraEnabled then
-			local char = player.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+		local char = player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 
-			if hum and myHrp and hum.Health > 0 then
+		if hum and myHrp and hum.Health > 0 then
+			-- Quét người chơi đứng gần sát bên để server hop
+			if Config.autoHopNearPlayer then
+				local nearPlr, plrName = hasNearbyPlayer(myHrp)
+				if nearPlr then
+					stopMoving()
+					statusLbl.Text = "Phát hiện người chơi gần (" .. tostring(plrName) .. ") — Đang hop server..."
+					hopToLowPopServer()
+					task.wait(2)
+					continue
+				end
+			end
+
+			if Config.autoHydra then
 				local target = getHydraTarget()
 				if target and target.HRP and (not target.Humanoid or target.Humanoid.Health > 0) then
 					local tHrp = target.HRP
 					currentBossHRP = tHrp
 
-					local behindPos = tHrp.Position - (tHrp.CFrame.LookVector * behindDistance)
+					local behindPos = tHrp.Position - (tHrp.CFrame.LookVector * Config.behindDistance)
 					local goalPos = Vector3.new(behindPos.X, tHrp.Position.Y, behindPos.Z)
 					activeDestination = goalPos
 
@@ -468,7 +694,8 @@ task.spawn(function()
 					local distToBoss = (myHrp.Position - tHrp.Position).Magnitude
 
 					if distToBehind <= 4.5 then
-						isAtBehindPos = true
+						isAtGoalPos = true
+						sidestepOffset = Vector3.zero
 						waypoints = {}
 						wpIndex = 1
 						stuckCounter = 0
@@ -476,16 +703,19 @@ task.spawn(function()
 						local hpText = target.Humanoid and tostring(math.floor(target.Humanoid.Health)) or "OK"
 						statusLbl.Text = string.format("Đang đánh %s (HP: %s)", target.Model.Name, hpText)
 					else
-						isAtBehindPos = false
+						isAtGoalPos = false
 
+						-- Vượt chướng ngại vật / cửa hẹp nếu bị kẹt góc tường
 						if lastPos and (myHrp.Position - lastPos).Magnitude < 1.0 then
-							stuckCounter = stuckCounter + 0.5
-							if stuckCounter >= 1.0 then
+							stuckCounter = stuckCounter + 0.45
+							if stuckCounter >= 0.8 then
 								hum.Jump = true
+								sidestepOffset = Vector3.new(math.random(-6, 6), 0, math.random(-6, 6))
 								stuckCounter = 0
 							end
 						else
 							stuckCounter = 0
+							sidestepOffset = Vector3.zero
 						end
 						lastPos = myHrp.Position
 
@@ -499,13 +729,61 @@ task.spawn(function()
 					end
 				else
 					stopMoving()
-					statusLbl.Text = "Trạng thái: Chưa thấy Hydra (đang đợi load/xuất hiện)..."
+					statusLbl.Text = "Chưa thấy Hydra (lại gần bãi để load vùng)..."
+				end
+			elseif Config.autoMine then
+				local ore = getNearestTargetOre()
+				if ore and ore.Part and ore.Part.Parent then
+					currentBossHRP = nil
+					local orePos = ore.Part.Position
+					local flatDist = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(orePos.X, 0, orePos.Z)).Magnitude
+
+					if flatDist <= mineInteractDist then
+						isAtGoalPos = true
+						sidestepOffset = Vector3.zero
+						waypoints = {}
+						wpIndex = 1
+						stuckCounter = 0
+						hum:MoveTo(orePos)
+						smoothFacePoint(myHrp, orePos, 0.35)
+						holdEToMine(ore)
+						statusLbl.Text = "Đang giữ E đào " .. tostring(ore.Name) .. "..."
+					else
+						isAtGoalPos = false
+						activeDestination = orePos
+
+						-- Xử lý kẹt cửa hẹp / góc tường trong hang
+						if lastPos and (myHrp.Position - lastPos).Magnitude < 0.9 then
+							stuckCounter = stuckCounter + 0.45
+							if stuckCounter >= 0.8 then
+								hum.Jump = true
+								sidestepOffset = Vector3.new(math.random(-5, 5), 0, math.random(-5, 5))
+								stuckCounter = 0
+							end
+						else
+							stuckCounter = 0
+							sidestepOffset = Vector3.zero
+						end
+						lastPos = myHrp.Position
+
+						waypoints = computeWalkWaypoints(myHrp, orePos)
+						wpIndex = 1
+						statusLbl.Text = string.format("Đang đi tới %s (%d studs)...", tostring(ore.Name), math.floor(flatDist))
+					end
+				else
+					stopMoving()
+					statusLbl.Text = "Đang quét EldriteOre / MithrilOre tiếp theo..."
 				end
 			else
 				stopMoving()
-				statusLbl.Text = "Trạng thái: Đang đợi nhân vật hồi sinh..."
+			end
+		else
+			stopMoving()
+			if Config.autoHydra or Config.autoMine then
+				statusLbl.Text = "Đang đợi nhân vật hồi sinh..."
 			end
 		end
+
 		task.wait(0.45)
 	end
 end)
