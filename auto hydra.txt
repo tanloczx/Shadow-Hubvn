@@ -3,18 +3,14 @@ local Workspace = game:GetService("Workspace")
 local PathfindingService = game:GetService("PathfindingService")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local player = Players.LocalPlayer
 
 -- Cấu hình
 local autoHydraEnabled = false
+local noFallDamageEnabled = true -- Chống mất máu khi té độ cao
 local behindDistance = 10
 local attackRange = 15
-local promptSearchRadius = 150
-
--- Tọa độ chuẩn của cửa leo xuống (từ W1OrigCF của CraftPrompt trong DoubleIntensity)
-local DOOR_FALLBACK_POS = Vector3.new(-1520.52124, 737.535645, -194.181519)
 
 -- Trạng thái đường đi
 local waypoints = {}
@@ -22,8 +18,12 @@ local wpIndex = 1
 local activeDestination = nil
 local currentBossHRP = nil
 local isAtBehindPos = false
-local isHoldingE = false
-local lastHoldEndClock = 0
+
+-- Trạng thái theo dõi rơi & máu an toàn
+local isFallingHigh = false
+local peakFallY = nil
+local lastGroundedHealth = nil
+local lastLandedClock = 0
 
 -- Tìm đúng model Hydra (Snake_... trong Mobs)
 local function getHydraTarget()
@@ -66,118 +66,7 @@ local function getHydraTarget()
 	return bestTarget
 end
 
-local function getPromptWorldPosition(prompt)
-	local parent = prompt and prompt.Parent
-	if not parent then return nil end
-
-	if parent:IsA("Attachment") then
-		return parent.WorldPosition
-	elseif parent:IsA("BasePart") then
-		return parent.Position
-	elseif parent:IsA("Model") then
-		local pPart = parent.PrimaryPart or parent:FindFirstChildWhichIsA("BasePart", true)
-		if pPart then return pPart.Position end
-	else
-		local nearPart = prompt:FindFirstAncestorWhichIsA("BasePart") or prompt:FindFirstAncestorWhichIsA("Model")
-		if nearPart then
-			if nearPart:IsA("BasePart") then
-				return nearPart.Position
-			elseif nearPart:IsA("Model") then
-				local pPart = nearPart.PrimaryPart or nearPart:FindFirstChildWhichIsA("BasePart", true)
-				if pPart then return pPart.Position end
-			end
-		end
-	end
-
-	return nil
-end
-
--- Tìm đúng CraftPrompt / DoubleIntensity hoặc cửa leo xuống
-local function getTargetDoorPromptAndPos(myHrp)
-	if not myHrp then return nil, DOOR_FALLBACK_POS end
-
-	local bestPrompt = nil
-	local bestPos = nil
-	local bestScore = -1
-	local bestDist = math.huge
-
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			local pos = getPromptWorldPosition(desc)
-			local pName = desc.Name:lower()
-			local parentName = desc.Parent and desc.Parent.Name:lower() or ""
-			local actionText = tostring(desc.ActionText or ""):lower()
-			local objectText = tostring(desc.ObjectText or ""):lower()
-
-			local score = 0
-			if pName:find("craftprompt", 1, true) or parentName:find("doubleintensity", 1, true) then
-				score = score + 100
-			end
-			if actionText:find("leo", 1, true) or actionText:find("xuống", 1, true) or objectText:find("cửa", 1, true) or objectText:find("sập", 1, true) then
-				score = score + 40
-			end
-
-			if score > 0 then
-				local targetPos = pos or DOOR_FALLBACK_POS
-				local dist = (myHrp.Position - targetPos).Magnitude
-				if dist <= promptSearchRadius then
-					if score > bestScore or (score == bestScore and dist < bestDist) then
-						bestScore = score
-						bestDist = dist
-						bestPrompt = desc
-						bestPos = targetPos
-					end
-				end
-			end
-		end
-	end
-
-	if bestPos then
-		return bestPrompt, bestPos
-	end
-
-	return nil, DOOR_FALLBACK_POS
-end
-
--- Giữ phím E đúng ngay tại cửa leo xuống
-local function holdEAtDoor(prompt)
-	if isHoldingE or (os.clock() - lastHoldEndClock) < 0.35 then return end
-	isHoldingE = true
-
-	local holdDuration = 0.9
-	if prompt and type(prompt.HoldDuration) == "number" and prompt.HoldDuration > 0 then
-		holdDuration = math.max(0.7, prompt.HoldDuration + 0.25)
-	end
-
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-	end)
-
-	task.spawn(function()
-		local elapsed = 0
-		while elapsed < holdDuration and autoHydraEnabled and alive do
-			task.wait(0.05)
-			elapsed = elapsed + 0.05
-		end
-
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-		end)
-
-		if prompt and prompt.Parent then
-			pcall(function()
-				if fireproximityprompt then
-					fireproximityprompt(prompt)
-				end
-			end)
-		end
-
-		lastHoldEndClock = os.clock()
-		isHoldingE = false
-	end)
-end
-
--- Xoay mặt ngang mượt về phía mục tiêu
+-- Xoay mặt ngang mượt về phía boss khi đứng đánh
 local function smoothFacePoint(myHrp, targetPos, alpha)
 	if not myHrp or not targetPos then return end
 	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
@@ -209,6 +98,56 @@ local function doAttack()
 	end
 end
 
+-- Xử lý chống mất máu khi té độ cao
+local function updateFallProtection(hum, myHrp)
+	if not noFallDamageEnabled or not hum or not myHrp or hum.Health <= 0 then return end
+
+	local state = hum:GetState()
+	local vel = myHrp.AssemblyLinearVelocity
+
+	if state == Enum.HumanoidStateType.Freefall or vel.Y < -18 then
+		if not isFallingHigh then
+			isFallingHigh = true
+			peakFallY = myHrp.Position.Y
+			if not lastGroundedHealth then
+				lastGroundedHealth = hum.Health
+			end
+		elseif peakFallY and myHrp.Position.Y > peakFallY then
+			peakFallY = myHrp.Position.Y
+		end
+
+		-- Hãm nhẹ vận tốc rơi thẳng đứng khi rơi quá nhanh (giữ nguyên hướng ngang X/Z)
+		if vel.Y < -42 then
+			myHrp.AssemblyLinearVelocity = Vector3.new(vel.X, -42, vel.Z)
+		end
+
+		-- Nếu bị trừ máu ngay lúc đang rơi từ độ cao lớn thì hoàn lại máu
+		local fallDrop = peakFallY and (peakFallY - myHrp.Position.Y) or 0
+		if fallDrop > 8 and lastGroundedHealth and hum.Health < lastGroundedHealth then
+			hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
+		end
+	else
+		if isFallingHigh then
+			isFallingHigh = false
+			lastLandedClock = os.clock()
+			local fallDrop = peakFallY and (peakFallY - myHrp.Position.Y) or 0
+			peakFallY = nil
+
+			-- Vừa tiếp đất sau khi rơi cao (> 8 studs): khôi phục máu nếu bị sát thương rơi
+			if fallDrop > 8 and lastGroundedHealth and hum.Health < lastGroundedHealth then
+				hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
+			end
+		end
+
+		-- Trong vòng 0.35s ngay sau khi tiếp đất, nếu máu tụt bất thường thì bù lại
+		if (os.clock() - lastLandedClock) <= 0.35 and lastGroundedHealth and hum.Health < lastGroundedHealth then
+			hum.Health = math.min(hum.MaxHealth, lastGroundedHealth)
+		else
+			lastGroundedHealth = hum.Health
+		end
+	end
+end
+
 -- GUI mini test AI Hydra
 local oldGui = game:GetService("CoreGui"):FindFirstChild("HydraAI_TestGUI")
 if oldGui then oldGui:Destroy() end
@@ -220,8 +159,8 @@ pcall(function() gui.Parent = game:GetService("CoreGui") end)
 if not gui.Parent then gui.Parent = player:WaitForChild("PlayerGui") end
 
 local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 265, 0, 138)
-main.Position = UDim2.new(0, 16, 0.32, 0)
+main.Size = UDim2.new(0, 265, 0, 166)
+main.Position = UDim2.new(0, 16, 0.30, 0)
 main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 main.BorderSizePixel = 0
 main.Parent = gui
@@ -249,7 +188,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI + CRAFTDOOR"
+title.Text = "SHADOW HUB | HYDRA AI + NO FALL"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -273,29 +212,46 @@ closeCorner.Parent = closeBtn
 local alive = true
 
 local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(1, -16, 0, 32)
-toggleBtn.Position = UDim2.new(0, 8, 0, 33)
+toggleBtn.Size = UDim2.new(1, -16, 0, 30)
+toggleBtn.Position = UDim2.new(0, 8, 0, 32)
 toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
 toggleBtn.Text = "Auto AI Hydra: TẮT"
 toggleBtn.TextColor3 = Color3.fromRGB(240, 240, 245)
 toggleBtn.Font = Enum.Font.GothamBold
 toggleBtn.TextSize = 12
 toggleBtn.Parent = main
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
 
-local toggleCorner = Instance.new("UICorner")
-toggleCorner.CornerRadius = UDim.new(0, 6)
-toggleCorner.Parent = toggleBtn
+local fallBtn = Instance.new("TextButton")
+fallBtn.Size = UDim2.new(1, -16, 0, 26)
+fallBtn.Position = UDim2.new(0, 8, 0, 67)
+fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
+fallBtn.Text = "Chống mất máu té cao: BẬT"
+fallBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+fallBtn.Font = Enum.Font.GothamBold
+fallBtn.TextSize = 11
+fallBtn.Parent = main
+Instance.new("UICorner", fallBtn).CornerRadius = UDim.new(0, 6)
 
+fallBtn.MouseButton1Click:Connect(function()
+	noFallDamageEnabled = not noFallDamageEnabled
+	if noFallDamageEnabled then
+		fallBtn.BackgroundColor3 = Color3.fromRGB(35, 130, 200)
+		fallBtn.Text = "Chống mất máu té cao: BẬT"
+	else
+		fallBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+		fallBtn.Text = "Chống mất máu té cao: TẮT"
+	end
+end)
+
+-- Chỉnh khoảng cách đứng sau lưng
 local distFrame = Instance.new("Frame")
 distFrame.Size = UDim2.new(1, -16, 0, 26)
-distFrame.Position = UDim2.new(0, 8, 0, 71)
+distFrame.Position = UDim2.new(0, 8, 0, 98)
 distFrame.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
 distFrame.BorderSizePixel = 0
 distFrame.Parent = main
-
-local distCorner = Instance.new("UICorner")
-distCorner.CornerRadius = UDim.new(0, 6)
-distCorner.Parent = distFrame
+Instance.new("UICorner", distFrame).CornerRadius = UDim.new(0, 6)
 
 local distLabel = Instance.new("TextLabel")
 distLabel.Size = UDim2.new(1, -76, 1, 0)
@@ -342,7 +298,7 @@ end)
 
 local statusLbl = Instance.new("TextLabel")
 statusLbl.Size = UDim2.new(1, -16, 0, 28)
-statusLbl.Position = UDim2.new(0, 8, 0, 103)
+statusLbl.Position = UDim2.new(0, 8, 0, 130)
 statusLbl.BackgroundTransparency = 1
 statusLbl.Text = "Trạng thái: Đang chờ bật..."
 statusLbl.TextColor3 = Color3.fromRGB(175, 175, 185)
@@ -382,10 +338,6 @@ local function stopMoving()
 	activeDestination = nil
 	currentBossHRP = nil
 	isAtBehindPos = false
-	isHoldingE = false
-	pcall(function()
-		VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-	end)
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -408,7 +360,7 @@ toggleBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
--- Vòng lặp duy trì lệnh MoveTo liên tục
+-- Vòng lặp duy trì lệnh MoveTo + chống mất máu khi rơi
 local stepConn
 local lastMoveIssue = 0
 stepConn = RunService.Heartbeat:Connect(function()
@@ -416,12 +368,15 @@ stepConn = RunService.Heartbeat:Connect(function()
 		if stepConn then stepConn:Disconnect() end
 		return
 	end
-	if not autoHydraEnabled then return end
 
 	local char = player.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
 	if not hum or not myHrp or hum.Health <= 0 then return end
+
+	updateFallProtection(hum, myHrp)
+
+	if not autoHydraEnabled then return end
 
 	if isAtBehindPos then
 		if currentBossHRP and currentBossHRP.Parent then
@@ -447,7 +402,7 @@ stepConn = RunService.Heartbeat:Connect(function()
 	end
 
 	if nextTargetPoint then
-		if not isHoldingE and checkObstacleAhead(char, myHrp) then
+		if checkObstacleAhead(char, myHrp) then
 			hum.Jump = true
 		end
 
@@ -466,7 +421,7 @@ closeBtn.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- Tính đường Pathfinding tới tọa độ đích bất kỳ
+-- Tính đường Pathfinding tới tọa độ đích
 local function computeWalkWaypoints(myHrp, goalPos)
 	local path = PathfindingService:CreatePath({
 		AgentRadius = 2.5,
@@ -548,28 +503,8 @@ task.spawn(function()
 						doAttack()
 					end
 				else
-					-- Chưa thấy Hydra: đi bộ tới đúng cửa (CraftPrompt / DoubleIntensity hoặc tọa độ W1OrigCF) rồi giữ E
-					isAtBehindPos = false
-					currentBossHRP = nil
-
-					local doorPrompt, doorPos = getTargetDoorPromptAndPos(myHrp)
-					local distToDoor = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(doorPos.X, 0, doorPos.Z)).Magnitude
-
-					if distToDoor > 3.6 then
-						activeDestination = doorPos
-						waypoints = computeWalkWaypoints(myHrp, doorPos)
-						wpIndex = 1
-						statusLbl.Text = "Trạng thái: Đang đi tới đúng cửa leo xuống..."
-					else
-						waypoints = {}
-						wpIndex = 1
-						activeDestination = doorPos
-						hum:MoveTo(doorPos)
-						smoothFacePoint(myHrp, doorPos, 0.4)
-						holdEAtDoor(doorPrompt)
-						statusLbl.Text = "Trạng thái: Đã tới cửa — Đang giữ E leo xuống..."
-					end
-					lastPos = myHrp.Position
+					stopMoving()
+					statusLbl.Text = "Trạng thái: Chưa thấy Hydra sống gần đây..."
 				end
 			else
 				stopMoving()
