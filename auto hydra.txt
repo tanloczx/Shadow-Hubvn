@@ -1,14 +1,22 @@
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local PathfindingService = game:GetService("PathfindingService")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
 local player = Players.LocalPlayer
 
 -- Cấu hình mặc định
 local autoHydraEnabled = false
-local behindDistance = 10 -- Khoảng cách đứng sau lưng Hydra (studs)
-local attackRange = 15    -- Tầm bắt đầu vung vũ khí đánh
+local behindDistance = 10
+local attackRange = 15
+
+-- Biến chia sẻ cho vòng lặp chạy liên tục (Heartbeat / RenderStepped)
+local currentWaypoints = {}
+local currentWaypointIndex = 2
+local currentGoalPos = nil
+local currentBossHRP = nil
+local isAtBehindPos = false
 
 -- Tìm đúng model Hydra (Snake_... trong Mobs)
 local function getHydraTarget()
@@ -51,17 +59,17 @@ local function getHydraTarget()
 	return bestTarget
 end
 
--- Xoay mặt ngang mượt về phía boss (không dịch chuyển vị trí)
-local function smoothFaceTarget(myHrp, targetPos)
-	if not myHrp then return end
+-- Xoay mặt ngang mượt về phía hướng đi hoặc phía boss
+local function smoothFacePoint(myHrp, targetPos, alpha)
+	if not myHrp or not targetPos then return end
 	local flatLook = Vector3.new(targetPos.X, myHrp.Position.Y, targetPos.Z)
 	if (flatLook - myHrp.Position).Magnitude > 0.1 then
 		local goalCFrame = CFrame.lookAt(myHrp.Position, flatLook)
-		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, 0.35)
+		myHrp.CFrame = myHrp.CFrame:Lerp(goalCFrame, alpha or 0.25)
 	end
 end
 
--- Kích hoạt đánh thường bằng vũ khí đang cầm
+-- Kích hoạt đánh thường
 local function doAttack()
 	local char = player.Character
 	if not char then return end
@@ -71,62 +79,7 @@ local function doAttack()
 	end
 end
 
--- Di chuyển tự nhiên bằng Pathfinding + tự nhảy vượt vật cản
-local function moveNaturallyTo(hum, myHrp, destination, statusLabel)
-	local path = PathfindingService:CreatePath({
-		AgentRadius = 2.5,
-		AgentHeight = 5.5,
-		AgentCanJump = true,
-		AgentCanClimb = true,
-		WaypointSpacing = 4
-	})
-
-	local ok = pcall(function()
-		path:ComputeAsync(myHrp.Position, destination)
-	end)
-
-	if ok and path.Status == Enum.PathStatus.Success then
-		local waypoints = path:GetWaypoints()
-		for i = 2, #waypoints do
-			if not autoHydraEnabled then return end
-			local wp = waypoints[i]
-
-			if wp.Action == Enum.PathWaypointAction.Jump then
-				hum.Jump = true
-				if statusLabel then statusLabel.Text = "Trạng thái: Nhảy vượt chướng ngại vật..." end
-			else
-				if statusLabel then statusLabel.Text = "Trạng thái: AI đang tìm đường tới sau lưng..." end
-			end
-
-			hum:MoveTo(wp.Position)
-
-			local reached = false
-			local conn = hum.MoveToFinished:Connect(function(arrived)
-				reached = arrived
-			end)
-
-			local stepStart = os.clock()
-			local lastPos = myHrp.Position
-			while autoHydraEnabled and not reached and (os.clock() - stepStart) < 0.75 do
-				task.wait(0.08)
-				-- Nếu bị kẹt gờ đá thấp (di chuyển quá ít) thì tự nhảy lên
-				if (myHrp.Position - lastPos).Magnitude < 0.25 and (os.clock() - stepStart) > 0.35 then
-					hum.Jump = true
-				end
-				lastPos = myHrp.Position
-			end
-
-			if conn then conn:Disconnect() end
-			break -- Thoát sau 1 bước để vòng lặp chính cập nhật vị trí sau lưng mới nhất của Hydra
-		end
-	else
-		-- Trường hợp địa hình trống hoặc sát mục tiêu: đi bộ thẳng và tự nhảy nếu vướng
-		if statusLabel then statusLabel.Text = "Trạng thái: Đang áp sát sau lưng Hydra..." end
-		hum:MoveTo(destination)
-	end
-end
-
--- Tạo GUI mini test AI Hydra
+-- GUI mini test AI Hydra
 local oldGui = game:GetService("CoreGui"):FindFirstChild("HydraAI_TestGUI")
 if oldGui then oldGui:Destroy() end
 
@@ -166,7 +119,7 @@ local title = Instance.new("TextLabel")
 title.Size = UDim2.new(1, -34, 1, 0)
 title.Position = UDim2.new(0, 8, 0, 0)
 title.BackgroundTransparency = 1
-title.Text = "SHADOW HUB | HYDRA AI (WALK)"
+title.Text = "SHADOW HUB | HYDRA AI (RUN)"
 title.TextColor3 = Color3.fromRGB(255, 70, 70)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 11
@@ -188,35 +141,6 @@ closeCorner.CornerRadius = UDim.new(0, 4)
 closeCorner.Parent = closeBtn
 
 local alive = true
-closeBtn.MouseButton1Click:Connect(function()
-	autoHydraEnabled = false
-	alive = false
-	gui:Destroy()
-end)
-
--- Kéo thả menu
-local dragging, dragInput, dragStart, startPos
-top.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		dragging = true
-		dragStart = input.Position
-		startPos = main.Position
-		input.Changed:Connect(function()
-			if input.UserInputState == Enum.UserInputState.End then dragging = false end
-		end)
-	end
-end)
-top.InputChanged:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-		dragInput = input
-	end
-end)
-UserInputService.InputChanged:Connect(function(input)
-	if input == dragInput and dragging then
-		local delta = input.Position - dragStart
-		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-	end
-end)
 
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.new(1, -16, 0, 32)
@@ -232,7 +156,6 @@ local toggleCorner = Instance.new("UICorner")
 toggleCorner.CornerRadius = UDim.new(0, 6)
 toggleCorner.Parent = toggleBtn
 
--- Chỉnh khoảng cách đứng sau lưng
 local distFrame = Instance.new("Frame")
 distFrame.Size = UDim2.new(1, -16, 0, 26)
 distFrame.Position = UDim2.new(0, 8, 0, 71)
@@ -299,29 +222,123 @@ statusLbl.TextXAlignment = Enum.TextXAlignment.Left
 statusLbl.TextWrapped = true
 statusLbl.Parent = main
 
+-- Kéo thả menu
+local dragging, dragInput, dragStart, startPos
+top.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragging = false end
+		end)
+	end
+end)
+top.InputChanged:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput = input
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if input == dragInput and dragging then
+		local delta = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+	end
+end)
+
+local function stopMoving()
+	currentWaypoints = {}
+	currentWaypointIndex = 2
+	currentGoalPos = nil
+	currentBossHRP = nil
+	isAtBehindPos = false
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum:Move(Vector3.zero, false)
+	end
+end
+
 toggleBtn.MouseButton1Click:Connect(function()
 	autoHydraEnabled = not autoHydraEnabled
 	if autoHydraEnabled then
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 175, 85)
 		toggleBtn.Text = "Auto AI Hydra: BẬT"
-		statusLbl.Text = "Trạng thái: Đang quét tìm Hydra..."
+		statusLbl.Text = "Trạng thái: Đang tìm đường tới Hydra..."
 	else
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(38, 38, 46)
 		toggleBtn.Text = "Auto AI Hydra: TẮT"
 		statusLbl.Text = "Trạng thái: Đã tắt"
-		local char = player.Character
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if hum and hrp then
-			hum:MoveTo(hrp.Position) -- Dừng bước đi ngay lập tức
+		stopMoving()
+	end
+end)
+
+-- Vòng lặp chạy mượt mỗi khung hình (giả lập kéo cần joystick tối đa để chạy liên tục)
+local moveConn
+moveConn = RunService.Heartbeat:Connect(function()
+	if not alive or not gui.Parent then
+		if moveConn then moveConn:Disconnect() end
+		return
+	end
+	if not autoHydraEnabled then return end
+
+	local char = player.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local myHrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not myHrp or hum.Health <= 0 then return end
+
+	if isAtBehindPos then
+		hum:Move(Vector3.zero, false)
+		if currentBossHRP and currentBossHRP.Parent then
+			smoothFacePoint(myHrp, currentBossHRP.Position, 0.3)
+		end
+		return
+	end
+
+	-- Xác định điểm tiếp theo trên đường đi (waypoint) hoặc điểm đích
+	local nextPoint = currentGoalPos
+	if #currentWaypoints >= currentWaypointIndex then
+		local wp = currentWaypoints[currentWaypointIndex]
+		local flatWpDist = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(wp.Position.X, 0, wp.Position.Z)).Magnitude
+		if flatWpDist <= 3.2 then
+			currentWaypointIndex = currentWaypointIndex + 1
+			if #currentWaypoints >= currentWaypointIndex then
+				wp = currentWaypoints[currentWaypointIndex]
+			end
+		end
+		if wp then
+			nextPoint = wp.Position
+			if wp.Action == Enum.PathWaypointAction.Jump then
+				hum.Jump = true
+			end
+		end
+	end
+
+	if nextPoint then
+		local delta = Vector3.new(nextPoint.X - myHrp.Position.X, 0, nextPoint.Z - myHrp.Position.Z)
+		if delta.Magnitude > 0.5 then
+			-- Đẩy vector hướng độ lớn = 1 liên tục như kéo joystick tối đa (kích hoạt chạy nhanh trong Eldforge)
+			local dir = delta.Unit
+			hum:Move(dir, false)
+			smoothFacePoint(myHrp, nextPoint, 0.25)
+		else
+			hum:Move(Vector3.zero, false)
 		end
 	end
 end)
 
--- Vòng lặp AI chính
+closeBtn.MouseButton1Click:Connect(function()
+	autoHydraEnabled = false
+	alive = false
+	stopMoving()
+	if moveConn then moveConn:Disconnect() end
+	gui:Destroy()
+end)
+
+-- Luồng riêng tính toán đường đi Pathfinding mỗi 0.45s (không làm khựng nhịp chạy)
 task.spawn(function()
-	local lastCheckPos = nil
-	local stuckTimer = 0
+	local lastPos = nil
+	local stuckTime = 0
 
 	while alive and gui.Parent do
 		if autoHydraEnabled then
@@ -331,54 +348,77 @@ task.spawn(function()
 
 			if hum and myHrp and hum.Health > 0 then
 				local target = getHydraTarget()
-
 				if target and target.HRP and target.Humanoid.Health > 0 then
 					local tHrp = target.HRP
-					-- Tính điểm đứng ngay phía sau lưng Hydra
+					currentBossHRP = tHrp
+
 					local behindPos = tHrp.Position - (tHrp.CFrame.LookVector * behindDistance)
 					local goalPos = Vector3.new(behindPos.X, tHrp.Position.Y, behindPos.Z)
+					currentGoalPos = goalPos
 
 					local distToBehind = (Vector3.new(myHrp.Position.X, 0, myHrp.Position.Z) - Vector3.new(goalPos.X, 0, goalPos.Z)).Magnitude
 					local distToBoss = (myHrp.Position - tHrp.Position).Magnitude
 
-					-- Kiểm tra chống kẹt khi đang di chuyển
-					if lastCheckPos and distToBehind > 4.5 then
-						if (myHrp.Position - lastCheckPos).Magnitude < 0.4 then
-							stuckTimer = stuckTimer + 0.15
-							if stuckTimer >= 0.9 then
+					if distToBehind <= 4.2 then
+						isAtBehindPos = true
+						currentWaypoints = {}
+						stuckTime = 0
+						statusLbl.Text = string.format("Đang đánh %s (HP: %d)", target.Model.Name, math.floor(target.Humanoid.Health))
+					else
+						isAtBehindPos = false
+
+						-- Chống kẹt gờ đá: nếu đang chạy mà vị trí hầu như không đổi thì tự nhảy
+						if lastPos and (myHrp.Position - lastPos).Magnitude < 0.8 then
+							stuckTime = stuckTime + 0.45
+							if stuckTime >= 0.9 then
 								hum.Jump = true
-								stuckTimer = 0
+								stuckTime = 0
 							end
 						else
-							stuckTimer = 0
+							stuckTime = 0
 						end
-					else
-						stuckTimer = 0
-					end
-					lastCheckPos = myHrp.Position
+						lastPos = myHrp.Position
 
-					if distToBehind > 4.5 then
-						moveNaturallyTo(hum, myHrp, goalPos, statusLbl)
-					else
-						-- Đã đứng đúng sau lưng Hydra
-						hum:MoveTo(myHrp.Position)
-						smoothFaceTarget(myHrp, tHrp.Position)
-						statusLbl.Text = string.format("Đang đánh %s (HP: %d)", target.Model.Name, math.floor(target.Humanoid.Health))
+						-- Tính đường đi vòng vật cản bằng PathfindingService
+						local path = PathfindingService:CreatePath({
+							AgentRadius = 2.5,
+							AgentHeight = 5.5,
+							AgentCanJump = true,
+							AgentCanClimb = true,
+							WaypointSpacing = 5
+						})
+
+						local ok = pcall(function()
+							path:ComputeAsync(myHrp.Position, goalPos)
+						end)
+
+						if ok and path.Status == Enum.PathStatus.Success then
+							local wps = path:GetWaypoints()
+							if #wps >= 2 then
+								currentWaypoints = wps
+								currentWaypointIndex = 2
+								statusLbl.Text = "Trạng thái: Đang chạy AI tới sau lưng Hydra..."
+							else
+								currentWaypoints = {}
+							end
+						else
+							currentWaypoints = {}
+							statusLbl.Text = "Trạng thái: Đang chạy thẳng tới sau lưng Hydra..."
+						end
 					end
 
 					if distToBoss <= attackRange then
-						smoothFaceTarget(myHrp, tHrp.Position)
 						doAttack()
 					end
 				else
+					stopMoving()
 					statusLbl.Text = "Trạng thái: Chưa thấy Hydra sống gần đây..."
-					task.wait(0.6)
 				end
 			else
+				stopMoving()
 				statusLbl.Text = "Trạng thái: Đang đợi nhân vật hồi sinh..."
-				task.wait(0.5)
 			end
 		end
-		task.wait(0.15)
+		task.wait(0.45)
 	end
 end)
