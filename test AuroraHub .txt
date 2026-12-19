@@ -134,7 +134,6 @@ Tabs = {
     Sea     = Window:AddTab({ Title = "Boss/Hop", Icon = "swords" }),
     Divider       = Window:AddDividerTabs(),
     Extensions = Window:AddTab({ Title = "Stats", Icon = "blocks" }),
-    Misc       = Window:AddTabsInHeader({ Title = " Misc", Icon = "rbxassetid://10734950309" }),
     Info       = Window:AddTabsInHeader({ Title = " Info", Icon = "rbxassetid://10723415903" }),
     Divider       = Window:AddDividerTabs(),
     empty     = Window:AddTab({ Title = " Item", Icon = "info" }),
@@ -794,304 +793,176 @@ DConfiguration = {
     },
 }
 
-    jobId = game.JobId
-    placeId = game.PlaceId
-    StartTime = tick()
-    ENGINE_TARGET_MB = 3000
-    FrameCount = 0
-    LastTime = tick()
-    CurrentFPS = 0
+jobId = game.JobId
+placeId = game.PlaceId
+StartTime = tick()
+ENGINE_TARGET_MB = 3000
+FrameCount = 0
+LastTime = tick()
+CurrentFPS = 0
 
-    RunService.RenderStepped:Connect(function()
-        FrameCount = FrameCount + 1
-        local CurrentTime = tick()
-        if CurrentTime - LastTime >= 1 then
-            CurrentFPS = FrameCount
-            FrameCount = 0
-            LastTime = CurrentTime
-        end
-    end)
-
-    function ConvertToDetailedTime(Seconds, Milliseconds)
-        local Years = math.floor(Seconds / 31536000); Seconds = Seconds % 31536000
-        local Months = math.floor(Seconds / 2592000); Seconds = Seconds % 2592000
-        local Weeks = math.floor(Seconds / 604800); Seconds = Seconds % 604800
-        local Days = math.floor(Seconds / 86400); Seconds = Seconds % 86400
-        local Hours = math.floor(Seconds / 3600); Seconds = Seconds % 3600
-        local Minutes = math.floor(Seconds / 60)
-        local Secs = Seconds % 60
-        return { Years = Years, Months = Months, Weeks = Weeks, Days = Days, Hours = Hours, Minutes = Minutes, Seconds = Secs, Milliseconds = Milliseconds or 0 }
+RunService.RenderStepped:Connect(function()
+    FrameCount = FrameCount + 1
+    local CurrentTime = tick()
+    if CurrentTime - LastTime >= 1 then
+        CurrentFPS = FrameCount
+        FrameCount = 0
+        LastTime = CurrentTime
     end
+end)
 
-    function GetServerUptimeString()
-        local Total = time()
-        local Ms = math.floor((Total - math.floor(Total)) * 1000)
-        local Up = ConvertToDetailedTime(math.floor(Total), Ms)
-        return string.format("%dY %dMth %dW %dD %dH %dMin %dSec %dMS", Up.Years, Up.Months, Up.Weeks, Up.Days, Up.Hours, Up.Minutes, Up.Seconds, Up.Milliseconds)
-    end
+function ConvertToDetailedTime(Seconds, Milliseconds)
+    local Years = math.floor(Seconds / 31536000); Seconds = Seconds % 31536000
+    local Months = math.floor(Seconds / 2592000); Seconds = Seconds % 2592000
+    local Weeks = math.floor(Seconds / 604800); Seconds = Seconds % 604800
+    local Days = math.floor(Seconds / 86400); Seconds = Seconds % 86400
+    local Hours = math.floor(Seconds / 3600); Seconds = Seconds % 3600
+    local Minutes = math.floor(Seconds / 60)
+    local Secs = Seconds % 60
+    return { Years = Years, Months = Months, Weeks = Weeks, Days = Days, Hours = Hours, Minutes = Minutes, Seconds = Secs, Milliseconds = Milliseconds or 0 }
+end
 
-    function GetLastJoinedString()
-        local CurrentTimeSeconds = os.time()
-        local JoinedTimeSeconds = CurrentTimeSeconds - math.floor(time())
-        local JoinedTime = os.date("*t", JoinedTimeSeconds)
-        local Hour = JoinedTime.hour
-        local Ampm = Hour >= 12 and "PM" or "AM"
-        local Hour12 = Hour % 12
-        if Hour12 == 0 then Hour12 = 12 end
-        local Ms = math.floor((time() - math.floor(time())) * 1000)
-        local MonthNames = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
-        return string.format("%02d:%02d:%02d.%03d %s - %s %d, %d", Hour12, JoinedTime.min, JoinedTime.sec, Ms, Ampm, MonthNames[JoinedTime.month], JoinedTime.day, JoinedTime.year)
-    end
+function GetServerUptimeString()
+    local Total = time()
+    local Ms = math.floor((Total - math.floor(Total)) * 1000)
+    local Up = ConvertToDetailedTime(math.floor(Total), Ms)
+    return string.format("%dY %dMth %dW %dD %dH %dMin %dSec %dMS", Up.Years, Up.Months, Up.Weeks, Up.Days, Up.Hours, Up.Minutes, Up.Seconds, Up.Milliseconds)
+end
 
-    function GetScriptRuntime()
-        local Elapsed = tick() - StartTime
-        local Ms = math.floor((Elapsed - math.floor(Elapsed)) * 1000)
-        local Runtime = ConvertToDetailedTime(math.floor(Elapsed), Ms)
-        return string.format("%dY %dMth %dW %dD %dH %dMin %dSec %dMS", Runtime.Years, Runtime.Months, Runtime.Weeks, Runtime.Days, Runtime.Hours, Runtime.Minutes, Runtime.Seconds, Runtime.Milliseconds)
-    end
+function GetLastJoinedString()
+    local CurrentTimeSeconds = os.time()
+    local JoinedTimeSeconds = CurrentTimeSeconds - math.floor(time())
+    local JoinedTime = os.date("*t", JoinedTimeSeconds)
+    local Hour = JoinedTime.hour
+    local Ampm = Hour >= 12 and "PM" or "AM"
+    local Hour12 = Hour % 12
+    if Hour12 == 0 then Hour12 = 12 end
+    local Ms = math.floor((time() - math.floor(time())) * 1000)
+    local MonthNames = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
+    return string.format("%02d:%02d:%02d.%03d %s - %s %d, %d", Hour12, JoinedTime.min, JoinedTime.sec, Ms, Ampm, MonthNames[JoinedTime.month], JoinedTime.day, JoinedTime.year)
+end
 
-    function GetExecutedSince()
-        return os.date("%I:%M:%S %p", StartTime)
-    end
+function GetScriptRuntime()
+    local Elapsed = tick() - StartTime
+    local Ms = math.floor((Elapsed - math.floor(Elapsed)) * 1000)
+    local Runtime = ConvertToDetailedTime(math.floor(Elapsed), Ms)
+    return string.format("%dY %dMth %dW %dD %dH %dMin %dSec %dMS", Runtime.Years, Runtime.Months, Runtime.Weeks, Runtime.Days, Runtime.Hours, Runtime.Minutes, Runtime.Seconds, Runtime.Milliseconds)
+end
 
-    function GetOSClock()
-        local Now = os.date("*t")
-        local Hour = Now.hour
-        local Ampm = Hour >= 12 and "PM" or "AM"
-        local Hour12 = Hour % 12
-        if Hour12 == 0 then Hour12 = 12 end
-        return string.format("%02d:%02d:%02d %s", Hour12, Now.min, Now.sec, Ampm)
-    end
+function GetExecutedSince()
+    return os.date("%I:%M:%S %p", StartTime)
+end
 
-    function GetCalendarDate()
-        local Now = os.date("*t")
-        local MonthNames = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
-        local Suffix = "th"
-        if Now.day == 1 or Now.day == 21 or Now.day == 31 then Suffix = "st"
-        elseif Now.day == 2 or Now.day == 22 then Suffix = "nd"
-        elseif Now.day == 3 or Now.day == 23 then Suffix = "rd" end
-        return string.format("%s %d%s, %d", MonthNames[Now.month], Now.day, Suffix, Now.year)
-    end
+function GetOSClock()
+    local Now = os.date("*t")
+    local Hour = Now.hour
+    local Ampm = Hour >= 12 and "PM" or "AM"
+    local Hour12 = Hour % 12
+    if Hour12 == 0 then Hour12 = 12 end
+    return string.format("%02d:%02d:%02d %s", Hour12, Now.min, Now.sec, Ampm)
+end
 
-    function GetGPUInfo()
-        return string.format("%.2f ms", Stats.RenderGPUFrameTime * 1000)
-    end
+function GetCalendarDate()
+    local Now = os.date("*t")
+    local MonthNames = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
+    local Suffix = "th"
+    if Now.day == 1 or Now.day == 21 or Now.day == 31 then Suffix = "st"
+    elseif Now.day == 2 or Now.day == 22 then Suffix = "nd"
+    elseif Now.day == 3 or Now.day == 23 then Suffix = "rd" end
+    return string.format("%s %d%s, %d", MonthNames[Now.month], Now.day, Suffix, Now.year)
+end
 
-    function GetCPUInfo()
-        return string.format("%.2f ms", Stats.RenderCPUFrameTime * 1000)
-    end
+function GetGPUInfo()
+    return string.format("%.2f ms", Stats.RenderGPUFrameTime * 1000)
+end
 
-    function GetRAMInfo()
-        local Ram = Stats:GetTotalMemoryUsageMb()
-        return string.format("%.2f MB / %d MB (%d%%)", Ram, ENGINE_TARGET_MB, math.floor((Ram / ENGINE_TARGET_MB) * 100))
-    end
+function GetCPUInfo()
+    return string.format("%.2f ms", Stats.RenderCPUFrameTime * 1000)
+end
 
-    function GetNetworkSent()
-        return string.format("%.2f KB/s", Stats.DataSendKbps)
-    end
+function GetRAMInfo()
+    local Ram = Stats:GetTotalMemoryUsageMb()
+    return string.format("%.2f MB / %d MB (%d%%)", Ram, ENGINE_TARGET_MB, math.floor((Ram / ENGINE_TARGET_MB) * 100))
+end
 
-    function GetNetworkReceived()
-        return string.format("%.2f KB/s", Stats.DataReceiveKbps)
-    end
+function GetNetworkSent()
+    return string.format("%.2f KB/s", Stats.DataSendKbps)
+end
 
-    function GetPing()
-        return string.format("%d ms", math.floor(math.clamp(Stats.Network.ServerStatsItem["Data Ping"]:GetValue(), 10, 700)))
-    end
+function GetNetworkReceived()
+    return string.format("%.2f KB/s", Stats.DataReceiveKbps)
+end
 
-    function GetFPS()
-        return string.format("%d fps", CurrentFPS)
-    end
+function GetPing()
+    return string.format("%d ms", math.floor(math.clamp(Stats.Network.ServerStatsItem["Data Ping"]:GetValue(), 10, 700)))
+end
 
-    function GetLaunchId()
-        return string.format("roblox://placeId=%d&gameInstanceId=%s", placeId, jobId)
-    end
+function GetFPS()
+    return string.format("%d fps", CurrentFPS)
+end
 
-    function GetServerLink()
-        return string.format("darahub.pages.dev/roblox-launch.html?placeId=%d&gameInstanceId=%s", placeId, jobId)
-    end
+function GetLaunchId()
+    return string.format("roblox://placeId=%d&gameInstanceId=%s", placeId, jobId)
+end
 
-    function RejoinServer()
-        local Ok, Err = pcall(function()
-            local CurrentJobId = game.JobId
-            local Cursor = ""
-            local Found = false
-            repeat
-                local Url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?limit=100"
-                if Cursor ~= "" then Url = Url .. "&cursor=" .. Cursor end
-                local Ok2, Result = pcall(function() return game:HttpGet(Url) end)
-                if not Ok2 then return end
-                local Data = HttpService:JSONDecode(Result)
-                if Data and Data.data then
-                    for _, Server in ipairs(Data.data) do
-                        if Server.id == CurrentJobId then
-                            Found = true
-                            TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, Players.LocalPlayer)
-                            return
-                        end
+function GetServerLink()
+    return string.format("darahub.pages.dev/roblox-launch.html?placeId=%d&gameInstanceId=%s", placeId, jobId)
+end
+
+function RejoinServer()
+    local Ok, Err = pcall(function()
+        local CurrentJobId = game.JobId
+        local Cursor = ""
+        local Found = false
+        repeat
+            local Url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?limit=100"
+            if Cursor ~= "" then Url = Url .. "&cursor=" .. Cursor end
+            local Ok2, Result = pcall(function() return game:HttpGet(Url) end)
+            if not Ok2 then return end
+            local Data = HttpService:JSONDecode(Result)
+            if Data and Data.data then
+                for _, Server in ipairs(Data.data) do
+                    if Server.id == CurrentJobId then
+                        Found = true
+                        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, Players.LocalPlayer)
+                        return
                     end
                 end
-                Cursor = Data and Data.nextPageCursor or ""
-            until Cursor == ""
-            if not Found then TeleportService:Teleport(game.PlaceId) end
-        end)
-        if not Ok then Notify("Rejoin Error", "Failed to rejoin: " .. tostring(Err), "Error", nil, 3) end
-    end
-
-    TotalFriends = 0
-    OnlineFriends = 0
-    OfflineFriends = 0
-
-    function UpdateFriendData()
-        pcall(function()
-            local Total = 0
-            local Online = 0
-            local FriendsList = Players:GetFriendsAsync(LocalPlayer.UserId)
-            while true do
-                for _ in ipairs(FriendsList:GetCurrentPage()) do Total = Total + 1 end
-                if FriendsList.IsFinished then break else FriendsList:AdvanceToNextPageAsync() end
             end
-            for _ in pairs(LocalPlayer:GetFriendsOnline()) do Online = Online + 1 end
-            TotalFriends = Total
-            OnlineFriends = Online
-            OfflineFriends = Total - Online
-        end)
-    end
-
-    task.spawn(UpdateFriendData)
-    task.spawn(function()
-        while true do task.wait(30); UpdateFriendData() end
+            Cursor = Data and Data.nextPageCursor or ""
+        until Cursor == ""
+        if not Found then TeleportService:Teleport(game.PlaceId) end
     end)
+    if not Ok then Notify("Rejoin Error", "Failed to rejoin: " .. tostring(Err), "Error", nil, 3) end
+end
 
-    local PlaceName = "Unknown"
+TotalFriends = 0
+OnlineFriends = 0
+OfflineFriends = 0
+
+function UpdateFriendData()
     pcall(function()
-        local Info = MarketplaceService:GetProductInfo(placeId)
-        if Info and Info.Name then PlaceName = Info.Name end
-    end)
-
-    local SecServerInfo = Tabs.Misc:AddSection("Server Information", "solar/widget-2-bold")
-    SecServerInfo:AddSpace({ Height = 15 })
-    SecServerInfo:AddDivider()
-
-    local ServerInfoParagraph = SecServerInfo:AddParagraph({ Title = "<b>In Server For</b>", Content = GetServerUptimeString() })
-    task.spawn(function() while true do task.wait() pcall(function() ServerInfoParagraph:SetDesc(GetServerUptimeString()) end) end end)
-    SecServerInfo:AddParagraph({ Title = "<b>Server Started</b>", Content = GetLastJoinedString() })
-    SecServerInfo:AddParagraph({ Title = "<b>Game</b>", Content = PlaceName })
-    local CurrentPlayersParagraph = SecServerInfo:AddParagraph({ Title = "<b>Current Players</b>", Content = #Players:GetPlayers() .. " / " .. Players.MaxPlayers })
-    task.spawn(function() while true do task.wait() pcall(function() CurrentPlayersParagraph:SetDesc(#Players:GetPlayers() .. " / " .. Players.MaxPlayers) end) end end)
-    SecServerInfo:AddParagraph({ Title = "<b>Server ID</b>", Content = string.sub(jobId, 1, 30) .. "..." })
-    SecServerInfo:AddSpace({ Height = 15 })
-
-    local SecClientInfo = Tabs.Misc:AddSection("Client Information", "solar/widget-2-bold")
-    SecClientInfo:AddSpace({ Height = 15 })
-    SecClientInfo:AddDivider()
-
-    local ScriptRuntimeParagraph = SecClientInfo:AddParagraph({ Title = "<b>Script Running For</b>", Content = GetScriptRuntime() })
-    task.spawn(function() while true do task.wait() pcall(function() ScriptRuntimeParagraph:SetDesc(GetScriptRuntime()) end) end end)
-    SecClientInfo:AddParagraph({ Title = "<b>Executed Since</b>", Content = GetExecutedSince() })
-    SecClientInfo:AddSpace({ Height = 15 })
-
-    local SecSystemInfo = Tabs.Misc:AddSection("System Information", "solar/widget-2-bold")
-    SecSystemInfo:AddSpace({ Height = 15 })
-    SecSystemInfo:AddDivider()
-
-    local OSClockParagraph = SecSystemInfo:AddParagraph({ Title = "<b>OS Clock</b>", Content = GetOSClock() })
-    task.spawn(function() while true do task.wait() pcall(function() OSClockParagraph:SetDesc(GetOSClock()) end) end end)
-    local CalendarParagraph = SecSystemInfo:AddParagraph({ Title = "<b>Calendar</b>", Content = GetCalendarDate() })
-    task.spawn(function() while true do task.wait(60) pcall(function() CalendarParagraph:SetDesc(GetCalendarDate()) end) end end)
-    local GpuParagraph = SecSystemInfo:AddParagraph({ Title = "<font color=\"rgb(180,220,255)\"><b>GPU</b></font>", Content = GetGPUInfo() })
-    local CpuParagraph = SecSystemInfo:AddParagraph({ Title = "<font color=\"rgb(180,220,255)\"><b>CPU</b></font>", Content = GetCPUInfo() })
-    local RamParagraph = SecSystemInfo:AddParagraph({ Title = "<font color=\"rgb(180,220,255)\"><b>RAM</b></font>", Content = GetRAMInfo() })
-    local SentParagraph = SecSystemInfo:AddParagraph({ Title = "<font color=\"rgb(120,255,160)\"><b>Sent</b></font>", Content = GetNetworkSent() })
-    local ReceivedParagraph = SecSystemInfo:AddParagraph({ Title = "<font color=\"rgb(120,255,160)\"><b>Received</b></font>", Content = GetNetworkReceived() })
-    local PingParagraph = SecSystemInfo:AddParagraph({ Title = "<b>Ping</b>", Content = GetPing() })
-    local FpsParagraph = SecSystemInfo:AddParagraph({ Title = "<b>FPS</b>", Content = GetFPS() })
-
-    task.spawn(function()
+        local Total = 0
+        local Online = 0
+        local FriendsList = Players:GetFriendsAsync(LocalPlayer.UserId)
         while true do
-            task.wait(0.2)
-            pcall(function()
-                GpuParagraph:SetDesc(GetGPUInfo())
-                CpuParagraph:SetDesc(GetCPUInfo())
-                RamParagraph:SetDesc(GetRAMInfo())
-                SentParagraph:SetDesc(GetNetworkSent())
-                ReceivedParagraph:SetDesc(GetNetworkReceived())
-                PingParagraph:SetDesc(GetPing())
-                FpsParagraph:SetDesc(GetFPS())
-            end)
+            for _ in ipairs(FriendsList:GetCurrentPage()) do Total = Total + 1 end
+            if FriendsList.IsFinished then break else FriendsList:AdvanceToNextPageAsync() end
         end
+        for _ in pairs(LocalPlayer:GetFriendsOnline()) do Online = Online + 1 end
+        TotalFriends = Total
+        OnlineFriends = Online
+        OfflineFriends = Total - Online
     end)
-    SecSystemInfo:AddSpace({ Height = 15 })
+end
 
-    local SecPlayerInfo = Tabs.Misc:AddSection("Player Information", "solar/widget-2-bold")
-    SecPlayerInfo:AddSpace({ Height = 15 })
-    SecPlayerInfo:AddDivider()
+task.spawn(UpdateFriendData)
+task.spawn(function()
+    while true do task.wait(30); UpdateFriendData() end
+end)
 
-    SecPlayerInfo:AddParagraph({ Title = "<b>Username</b>", Content = LocalPlayer.Name })
-    SecPlayerInfo:AddParagraph({ Title = "<b>Display Name</b>", Content = LocalPlayer.DisplayName })
-    SecPlayerInfo:AddParagraph({ Title = "<b>User ID</b>", Content = tostring(LocalPlayer.UserId) })
-
-    local AccountCreationString = "Unknown"
-    pcall(function()
-        local AccountAge = LocalPlayer.AccountAge
-        if AccountAge then AccountCreationString = os.date("%B %d, %Y", os.time() - (AccountAge * 86400)) end
-    end)
-    SecPlayerInfo:AddParagraph({ Title = "<b>Account Created</b>", Content = AccountCreationString })
-    SecPlayerInfo:AddSpace({ Height = 15 })
-
-    local SecFriendsData = Tabs.Misc:AddSection("Friends Data", "solar/widget-2-bold")
-    SecFriendsData:AddSpace({ Height = 15 })
-    SecFriendsData:AddDivider()
-
-    local FriendsOnlineParagraph = SecFriendsData:AddParagraph({ Title = "<font color=\"rgb(120,255,160)\"><b>Online Friends</b></font>", Content = "0" })
-    local FriendsOfflineParagraph = SecFriendsData:AddParagraph({ Title = "<font color=\"rgb(200,200,200)\"><b>Offline Friends</b></font>", Content = "0" })
-    local FriendsTotalParagraph = SecFriendsData:AddParagraph({ Title = "<b>Total Friends</b>", Content = "0" })
-
-    task.spawn(function()
-        while true do
-            task.wait(30)
-            pcall(function()
-                UpdateFriendData()
-                FriendsOnlineParagraph:SetDesc(tostring(OnlineFriends))
-                FriendsOfflineParagraph:SetDesc(tostring(OfflineFriends))
-                FriendsTotalParagraph:SetDesc(tostring(TotalFriends))
-            end)
-        end
-    end)
-
-    pcall(function()
-        UpdateFriendData()
-        FriendsOnlineParagraph:SetDesc(tostring(OnlineFriends))
-        FriendsOfflineParagraph:SetDesc(tostring(OfflineFriends))
-        FriendsTotalParagraph:SetDesc(tostring(TotalFriends))
-    end)
-    SecFriendsData:AddSpace({ Height = 15 })
-
-    local SecServerTools = Tabs.Misc:AddSection("Server Tools", "solar/widget-2-bold")
-    SecServerTools:AddSpace({ Height = 15 })
-    SecServerTools:AddDivider()
-
-    SecServerTools:AddButton({
-        Title = "Rejoin",
-        Description = "Rejoin the current server",
-        Icon = "refresh-cw",
-        Callback = function()
-            Window:Dialog({
-                Title = "Rejoin",
-                Content = "Are you sure you want to rejoin the current server?",
-                Buttons = {
-                    { Title = "Yes", Callback = function() RejoinServer() end },
-                    { Title = "No" },
-                },
-            })
-        end
-    })
-
-    SecServerTools:AddButton({
-        Title = "Copy Server Launch ID",
-        Description = "Copy the current server Launch ID",
-        Icon = "link",
-        Callback = function()
-            pcall(function() if setclipboard then setclipboard(GetLaunchId()) end end)
-            Notify("Copied", "Server Launch ID copied", "Info", nil, 2)
-        end
-    })
+local PlaceName = "Unknown"
+pcall(function()
+    local Info = MarketplaceService:GetProductInfo(placeId)
+    if Info and Info.Name then PlaceName = Info.Name end
+end)
