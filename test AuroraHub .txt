@@ -1,0 +1,651 @@
+local Fluent = loadstring(game:HttpGet("https://raw.githubusercontent.com/tanloczx/Shadow-Hubvn/refs/heads/main/TesUlVip.lua"))()
+
+Workspace = game:GetService("Workspace")
+RunService = game:GetService("RunService")
+Players = game:GetService("Players")
+Lighting = game:GetService("Lighting")
+StarterGui = game:GetService("StarterGui")
+ReplicatedStorage = game:GetService("ReplicatedStorage")
+Camera = Workspace.CurrentCamera
+LocalPlayer = Players.LocalPlayer
+UserInputService = game:GetService("UserInputService")
+TweenService = game:GetService("TweenService")
+PathfindingService = game:GetService("PathfindingService")
+CAS = game:GetService("ContextActionService")
+HttpService = game:GetService("HttpService")
+TeleportService = game:GetService("TeleportService")
+MarketplaceService = game:GetService("MarketplaceService")
+Stats = game:GetService("Stats")
+Sounds = game:GetService("SoundService")
+
+isMobile = UserInputService.TouchEnabled and not UserInputService.MouseEnabled and not UserInputService.KeyboardEnabled
+
+function Notify(Title, Content, Status, Icon, Duration)
+    Fluent:Notify({
+        Title = Title,
+        Content = Content,
+        SubContent = Status,
+        Image = Icon,
+        Duration = Duration or 3,
+    })
+end
+
+local ExecutorName, ExecutorVersion = "Unknown", ""
+task.spawn(function()
+    pcall(function()
+        if identifyexecutor then
+            ExecutorName, ExecutorVersion = identifyexecutor()
+        elseif getexecutorname then
+            ExecutorName = getexecutorname()
+        end
+    end)
+    Notify(
+        "GoonWares",
+        string.format("Player: %s | Executor: %s %s", LocalPlayer.Name, ExecutorName or "Unknown", ExecutorVersion or ""),
+        "Info",
+        nil,
+        6
+    )
+end)
+
+local Minimizer = Fluent:CreateMinimizer({
+    Icon = "rbxassetid://112253093621893",
+    Size = UDim2.fromOffset(64, 64),
+    Position = UDim2.new(0.101969875, 0, 0.110441767, 0),
+    Corner = 12,
+    BackgroundTransparency = 1,
+    IconCorner = 6,
+    Transparency = 0,
+    Lockable = true,
+    LockHoldTime = 1.0,
+    Draggable = true,
+    OnClickSound = {
+        "7127123605", "137566474343039", "438666542",
+        "257001341", "257000833", "7127123554",
+        "131607746976396", "97325669841459", "109312518223078",
+    },
+})
+
+Minimizer.Visible = true
+
+-- the script below is my custom Minimazer you can freely modify it frr
+local Assets = {
+    ["Dark"]          = "rbxassetid://112989097449975",
+    ["Charcoal"]      = "rbxassetid://100096489709504",
+    ["Pearl White"]   = "rbxassetid://91320093440746",
+    ["Blood Red"]     = "rbxassetid://82205615960902",
+    ["Neon Purple"]   = "rbxassetid://122136578005735",
+    ["Deep Ocean"]    = "rbxassetid://125419002163537",
+    ["Midnight Blue"] = "rbxassetid://117942410949253",
+    ["Royal Blue"]    = "rbxassetid://102100010369948",
+    ["Deep Violet"]   = "rbxassetid://78622715445158",
+    ["Rose"]          = "rbxassetid://123035916719169",
+    ["Neon Cyber"]    = "rbxassetid://121871712581976",
+    ["Arctic Frost"]  = "rbxassetid://133933491104820",
+    ["Cotton Candy"]  = "rbxassetid://128869678908856",
+    ["Cyanic"]        = "rbxassetid://78285794098636",
+    ["Amber Glow"]    = "rbxassetid://81215128277340",
+    ["Bloomings"]     = "rbxassetid://138908725318095",
+    ["Crimson"]       = "rbxassetid://73057086743861",
+    ["Gold"]          = "rbxassetid://100401168268376",
+    ["Lavender Pink"] = "rbxassetid://126095928220634",
+}
+
+Window = Fluent:CreateWindow({
+    Title = "DraconicHub",
+    TabWidth = isMobile and 130 or 150,
+    SubTitle = "By: TanLoc",
+    Acrylic = true,
+    Size = isMobile and UDim2.fromOffset(640, 640) or UDim2.fromOffset(680, 680),
+    Theme = "Crimson",
+    Background = true,
+    Tags = {
+        { Text = ExecutorName, Color = Color3.fromRGB(255, 100, 180) },
+        { Text = "hello" .. tostring(LocalPlayer.DisplayName), Color = Color3.fromRGB(0, 0, 0) },
+    },
+    Font = "GothamSSm",
+    TitleIcon = "rbxassetid://112253093621893",
+    Search = {
+        Search = true,
+        Highlight = true,
+        HighlightColor = Color3.fromRGB(180, 10, 20),
+    },
+    UserInfo = {
+        UserInfo = true,
+        UserInfoTitle = LocalPlayer.Name,
+        UserInfoSubtitle = LocalPlayer.DisplayName,
+        UserInfoColor = Color3.fromRGB(180, 10, 20),
+    },
+    Anonymous = {
+        Default = false,
+        ShowAno = true,
+        AnoUserInfoTitle = "Hide For You",
+        AnoUserInfoSubTitle = "Holy moly",
+        Icons = "rbxassetid://112253093621893",
+    },
+    FolderName = "GoonWares",
+    ScreenGuiName = "GoonWares",
+})
+
+Tabs = {
+    Divider       = Window:AddDividerTabs(),
+    Main       = Window:AddTab({ Title = "Main", Icon = "circle-dot" }),
+    Divider       = Window:AddDividerTabs(),
+    Sea     = Window:AddTab({ Title = "Boss/Hop", Icon = "swords" }),
+    Divider       = Window:AddDividerTabs(),
+    Extensions = Window:AddTab({ Title = "Stats", Icon = "blocks" }),
+    Misc       = Window:AddTabsInHeader({ Title = " Misc", Icon = "diamond" }),
+    Info       = Window:AddTabsInHeader({ Title = " Info", Icon = "info" }),
+    Divider       = Window:AddDividerTabs(),
+    empty     = Window:AddTab({ Title = " Item", Icon = "info" }),
+    Divider       = Window:AddDividerTabs(),
+    Settings   = Window:AddTabsInHeader({ Title = " Configuration", Icon = "settings" }),
+    Setting = Window:AddTab({ Title = "Setting" }),
+    Divider       = Window:AddDividerTabs(),
+}
+
+Tabs.empty:SetEmptyState({
+    Text = "Nothing Here Sucker",
+    SubText = "Nothing Here Tabs empty",
+    Icon = "lucide/face-angry",
+})
+
+Fluent.NotifyInsideWindow = true
+
+FpsData = {
+    GUI = nil,
+    Connection = nil,
+    AnimatedConnections = {},
+    ShineCheckConnection = nil,
+    Enabled = true
+}
+
+local FpsStartTime = tick()
+
+local function MakeDraggableFps(TopbarObject, Object, Locked, Fluent)
+    local Dragging, DragInput, DragStart, StartPosition = false, nil, nil, nil
+    local Holding, HoldTime, MoveCancelThreshold, HoldToken = false, 1.0, 6, 0
+    Object:SetAttribute("Locked", Locked or false)
+
+    local function Update(Input)
+        if Object:GetAttribute("Locked") then return end
+        local Delta = Input.Position - DragStart
+        Object.Position = UDim2.new(StartPosition.X.Scale, StartPosition.X.Offset + Delta.X, StartPosition.Y.Scale, StartPosition.Y.Offset + Delta.Y)
+    end
+
+    local function ToggleLock()
+        local NewState = not Object:GetAttribute("Locked")
+        Object:SetAttribute("Locked", NewState)
+        if Fluent and Fluent.Notify then
+            Fluent:Notify({
+                Title = NewState and "Button Locked" or "Button Unlocked",
+                Content = NewState and "Locked in place." or "Can now be moved.",
+                Duration = 2,
+            })
+        end
+    end
+
+    TopbarObject.InputBegan:Connect(function(Input)
+        if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then return end
+        Dragging = not Object:GetAttribute("Locked")
+        Holding = true
+        DragStart = Input.Position
+        StartPosition = Object.Position
+        HoldToken += 1
+        local Token = HoldToken
+        task.delay(HoldTime, function()
+            if Holding and Token == HoldToken then ToggleLock() end
+        end)
+        Input.Changed:Connect(function()
+            if Input.UserInputState == Enum.UserInputState.End then
+                Dragging = false
+                Holding = false
+            end
+        end)
+    end)
+
+    TopbarObject.InputChanged:Connect(function(Input)
+        if not DragStart then return end
+        if Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch then
+            if (Input.Position - DragStart).Magnitude > MoveCancelThreshold then Holding = false end
+            DragInput = Input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(Input)
+        if Input == DragInput and Dragging then Update(Input) end
+    end)
+end
+
+local function SetupFpsAnimations(Frame, Gradient, GradientStroke, UIStroke, BackgroundGradient, DividerFrames, DividerGradients, LabelGradients, Fluent)
+    for _, conn in ipairs(FpsData.AnimatedConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    FpsData.AnimatedConnections = {}
+
+    if FpsData.ShineCheckConnection then
+        pcall(function() FpsData.ShineCheckConnection:Disconnect() end)
+        FpsData.ShineCheckConnection = nil
+    end
+
+    local t = 0
+    local lastShineState = Fluent and Fluent.ShineEnabled == true
+
+    local conn = RunService.RenderStepped:Connect(function(dt)
+        if not Frame or not Frame.Parent then
+            for _, c in ipairs(FpsData.AnimatedConnections) do
+                pcall(function() c:Disconnect() end)
+            end
+            FpsData.AnimatedConnections = {}
+            return
+        end
+
+        local Animated = Fluent and Fluent.ShineEnabled == true
+
+        if Animated ~= lastShineState then
+            lastShineState = Animated
+            t = 0
+        end
+
+        local Grad = Fluent and (Fluent:GetButtonGradient() or Fluent.ButtonGradients) or Fluent.ButtonGradients
+
+        Gradient.Color = Grad.Background
+        GradientStroke.Color = Grad.Stroke
+
+        if BackgroundGradient then
+            BackgroundGradient.Color = Grad.Background
+        end
+
+        for _, divGrad in ipairs(DividerGradients) do
+            if divGrad and divGrad.Parent then
+                divGrad.Color = Grad.Stroke
+            end
+        end
+
+        for _, labelGrad in ipairs(LabelGradients) do
+            if labelGrad and labelGrad.Parent then
+                labelGrad.Color = Grad.Stroke
+            end
+        end
+
+        if Animated then
+            t = t + dt
+
+            Gradient.Rotation = (t * 30) % 360
+            GradientStroke.Rotation = (t * 15) % 360
+
+            if BackgroundGradient then
+                BackgroundGradient.Rotation = (t * -20) % 360
+                BackgroundGradient.Offset = Vector2.new(math.sin(t * 0.3) * 0.1, math.cos(t * 0.25) * 0.1)
+            end
+
+            local Pulse = (math.sin(t * 0.5 * math.pi) + 1) / 2
+            local MainThickness = 1.25 + Pulse * 1.25
+            UIStroke.Thickness = MainThickness
+            Frame.BackgroundTransparency = 0.27 + (math.sin(t * 0.4) * 0.05)
+
+            for _, divGrad in ipairs(DividerGradients) do
+                if divGrad and divGrad.Parent then
+                    divGrad.Rotation = GradientStroke.Rotation
+                end
+            end
+
+            for _, divider in ipairs(DividerFrames) do
+                if divider and divider.Parent then
+                    divider.BackgroundTransparency = 0.1 + (1 - Pulse) * 0.4
+                end
+            end
+
+            for i, labelGrad in ipairs(LabelGradients) do
+                if labelGrad and labelGrad.Parent then
+                    labelGrad.Rotation = (t * 25 + i * 45) % 360
+                end
+            end
+        else
+            Gradient.Rotation = 0
+            GradientStroke.Rotation = 0
+
+            if BackgroundGradient then
+                BackgroundGradient.Rotation = 0
+                BackgroundGradient.Offset = Vector2.new(0, 0)
+            end
+
+            UIStroke.Thickness = 2
+            Frame.BackgroundTransparency = 0.27
+
+            for _, divGrad in ipairs(DividerGradients) do
+                if divGrad and divGrad.Parent then
+                    divGrad.Rotation = 0
+                end
+            end
+
+            for _, divider in ipairs(DividerFrames) do
+                if divider and divider.Parent then
+                    divider.BackgroundTransparency = 0
+                end
+            end
+
+            for _, labelGrad in ipairs(LabelGradients) do
+                if labelGrad and labelGrad.Parent then
+                    labelGrad.Rotation = 0
+                end
+            end
+        end
+    end)
+
+    table.insert(FpsData.AnimatedConnections, conn)
+
+    if Fluent then
+        FpsData.ShineCheckConnection = RunService.Heartbeat:Connect(function()
+            if Fluent then
+                local currentShine = Fluent.ShineEnabled == true
+                if currentShine ~= lastShineState then
+                    lastShineState = currentShine
+                    t = 0
+                end
+            end
+        end)
+    end
+end
+
+local function CreateFpsCounter()
+    if FpsData.GUI then
+        FpsData.GUI:Destroy()
+        FpsData.GUI = nil
+    end
+    for _, conn in ipairs(FpsData.AnimatedConnections) do
+        pcall(function() conn:Disconnect() end)
+    end
+    FpsData.AnimatedConnections = {}
+    if FpsData.ShineCheckConnection then
+        pcall(function() FpsData.ShineCheckConnection:Disconnect() end)
+        FpsData.ShineCheckConnection = nil
+    end
+    if FpsData.Connection then
+        FpsData.Connection:Disconnect()
+        FpsData.Connection = nil
+    end
+
+    local FpsCounter = Instance.new("ScreenGui")
+    FpsCounter.Name = "FPSCounter"
+    FpsCounter.Parent = game.CoreGui
+    FpsCounter.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    FpsCounter.ResetOnSpawn = false
+    FpsCounter.DisplayOrder = 0
+
+    FpsData.GUI = FpsCounter
+
+    local Grad = Fluent:GetButtonGradient() or Fluent.ButtonGradients
+    local StrokeColor3 = Grad.Stroke.Keypoints[1].Value
+
+    local Frame = Instance.new("Frame")
+    Frame.Parent = FpsCounter
+    Frame.Size = UDim2.new(0, 320, 0, 45)
+    Frame.Position = UDim2.new(0, 300, 0, 10)
+    Frame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    Frame.BackgroundTransparency = 0.85
+    Frame.ZIndex = -10
+    Frame.ClipsDescendants = true
+
+    local Corner = Instance.new("UICorner")
+    Corner.CornerRadius = UDim.new(0, 12)
+    Corner.Parent = Frame
+
+    local BackgroundGradient = Instance.new("UIGradient")
+    BackgroundGradient.Color = Grad.Background
+    BackgroundGradient.Rotation = 0
+    BackgroundGradient.Parent = Frame
+
+    local Gradient = Instance.new("UIGradient")
+    Gradient.Color = Grad.Background
+    Gradient.Rotation = 0
+    Gradient.Parent = Frame
+
+    local GlassLayer = Instance.new("Frame")
+    GlassLayer.Name = "_FBGlass"
+    GlassLayer.Size = UDim2.fromScale(1, 1)
+    GlassLayer.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    GlassLayer.BackgroundTransparency = 0.88
+    GlassLayer.BorderSizePixel = 0
+    GlassLayer.ZIndex = -9
+    GlassLayer.Parent = Frame
+    local GlassCorner = Instance.new("UICorner")
+    GlassCorner.CornerRadius = UDim.new(0, 12)
+    GlassCorner.Parent = GlassLayer
+    local GlassGradient = Instance.new("UIGradient")
+    GlassGradient.Rotation = 90
+    GlassGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(180, 180, 180)),
+    })
+    GlassGradient.Parent = GlassLayer
+
+    local Noise = Instance.new("ImageLabel")
+    Noise.Name = "_FBNoise"
+    Noise.Image = "rbxassetid://9968344227"
+    Noise.ScaleType = Enum.ScaleType.Tile
+    Noise.TileSize = UDim2.new(0, 128, 0, 128)
+    Noise.Size = UDim2.fromScale(1, 1)
+    Noise.BackgroundTransparency = 1
+    Noise.ImageTransparency = 0.92
+    Noise.ZIndex = -8
+    Noise.Parent = Frame
+    local NoiseCorner = Instance.new("UICorner")
+    NoiseCorner.CornerRadius = UDim.new(0, 12)
+    NoiseCorner.Parent = Noise
+
+    local UIStroke = Instance.new("UIStroke")
+    UIStroke.Thickness = 2
+    UIStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    UIStroke.Color = Color3.new(1, 1, 1)
+    UIStroke.Parent = Frame
+
+    local GradientStroke = Instance.new("UIGradient")
+    GradientStroke.Color = Grad.Stroke
+    GradientStroke.Rotation = 0
+    GradientStroke.Parent = UIStroke
+
+    local LabelGradients = {}
+
+    local FPSLabel = Instance.new("TextLabel")
+    FPSLabel.Parent = Frame
+    FPSLabel.Size = UDim2.new(0, 90, 1, -10)
+    FPSLabel.Position = UDim2.new(0, 6, 0, 5)
+    FPSLabel.BackgroundTransparency = 1
+    FPSLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    FPSLabel.Font = Enum.Font.GothamBlack
+    FPSLabel.TextSize = 13
+    FPSLabel.TextXAlignment = Enum.TextXAlignment.Center
+    FPSLabel.TextYAlignment = Enum.TextYAlignment.Center
+    FPSLabel.Text = "FPS: 0"
+    FPSLabel.ZIndex = -7
+    FPSLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    FPSLabel.TextStrokeTransparency = 0.3
+    local FPSLabelGrad = Instance.new("UIGradient")
+    FPSLabelGrad.Color = Grad.Stroke
+    FPSLabelGrad.Rotation = 0
+    FPSLabelGrad.Parent = FPSLabel
+    table.insert(LabelGradients, FPSLabelGrad)
+
+    local PingLabel = Instance.new("TextLabel")
+    PingLabel.Parent = Frame
+    PingLabel.Size = UDim2.new(0, 90, 1, -10)
+    PingLabel.Position = UDim2.new(0, 108, 0, 5)
+    PingLabel.BackgroundTransparency = 1
+    PingLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    PingLabel.Font = Enum.Font.GothamBlack
+    PingLabel.TextSize = 13
+    PingLabel.TextXAlignment = Enum.TextXAlignment.Center
+    PingLabel.TextYAlignment = Enum.TextYAlignment.Center
+    PingLabel.Text = "Ping: 0 ms"
+    PingLabel.ZIndex = -7
+    PingLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    PingLabel.TextStrokeTransparency = 0.3
+    local PingLabelGrad = Instance.new("UIGradient")
+    PingLabelGrad.Color = Grad.Stroke
+    PingLabelGrad.Rotation = 0
+    PingLabelGrad.Parent = PingLabel
+    table.insert(LabelGradients, PingLabelGrad)
+
+    local PlaytimeLabel = Instance.new("TextLabel")
+    PlaytimeLabel.Parent = Frame
+    PlaytimeLabel.Size = UDim2.new(0, 100, 1, -10)
+    PlaytimeLabel.Position = UDim2.new(0, 214, 0, 5)
+    PlaytimeLabel.BackgroundTransparency = 1
+    PlaytimeLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    PlaytimeLabel.Font = Enum.Font.GothamBlack
+    PlaytimeLabel.TextSize = 13
+    PlaytimeLabel.TextXAlignment = Enum.TextXAlignment.Center
+    PlaytimeLabel.TextYAlignment = Enum.TextYAlignment.Center
+    PlaytimeLabel.Text = "0h 0m 0s"
+    PlaytimeLabel.ZIndex = -7
+    PlaytimeLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    PlaytimeLabel.TextStrokeTransparency = 0.3
+    local PlaytimeLabelGrad = Instance.new("UIGradient")
+    PlaytimeLabelGrad.Color = Grad.Stroke
+    PlaytimeLabelGrad.Rotation = 0
+    PlaytimeLabelGrad.Parent = PlaytimeLabel
+    table.insert(LabelGradients, PlaytimeLabelGrad)
+
+    local DividerFrames = {}
+    local DividerGradients = {}
+
+    local Divider1 = Instance.new("Frame")
+    Divider1.Parent = Frame
+    Divider1.Size = UDim2.new(0, 1, 0.6, 0)
+    Divider1.Position = UDim2.new(0, 97, 0.2, 0)
+    Divider1.BackgroundColor3 = StrokeColor3
+    Divider1.BackgroundTransparency = 0
+    Divider1.BorderSizePixel = 0
+    Divider1.ZIndex = -7
+
+    local DividerGradient1 = Instance.new("UIGradient")
+    DividerGradient1.Color = Grad.Stroke
+    DividerGradient1.Rotation = 0
+    DividerGradient1.Parent = Divider1
+    table.insert(DividerFrames, Divider1)
+    table.insert(DividerGradients, DividerGradient1)
+
+    local Divider2 = Instance.new("Frame")
+    Divider2.Parent = Frame
+    Divider2.Size = UDim2.new(0, 1, 0.6, 0)
+    Divider2.Position = UDim2.new(0, 199, 0.2, 0)
+    Divider2.BackgroundColor3 = StrokeColor3
+    Divider2.BackgroundTransparency = 0
+    Divider2.BorderSizePixel = 0
+    Divider2.ZIndex = -7
+
+    local DividerGradient2 = Instance.new("UIGradient")
+    DividerGradient2.Color = Grad.Stroke
+    DividerGradient2.Rotation = 0
+    DividerGradient2.Parent = Divider2
+    table.insert(DividerFrames, Divider2)
+    table.insert(DividerGradients, DividerGradient2)
+
+    SetupFpsAnimations(Frame, Gradient, GradientStroke, UIStroke, BackgroundGradient, DividerFrames, DividerGradients, LabelGradients, Fluent)
+
+    local Glow = Instance.new("ImageLabel")
+    Glow.Name = "_Glow"
+    Glow.Size = UDim2.new(1.2, 0, 1.2, 0)
+    Glow.Position = UDim2.new(0.5, 0, 0.5, 0)
+    Glow.AnchorPoint = Vector2.new(0.5, 0.5)
+    Glow.BackgroundTransparency = 1
+    Glow.Image = "rbxassetid://5028857081"
+    Glow.ImageTransparency = 0.7
+    Glow.ZIndex = -11
+    Glow.Parent = Frame
+    local GlowCorner = Instance.new("UICorner")
+    GlowCorner.CornerRadius = UDim.new(0, 12)
+    GlowCorner.Parent = Glow
+
+    MakeDraggableFps(Frame, Frame, false, Fluent)
+
+    local LastUpdateTime = tick()
+    local FrameCount = 0
+
+    FpsData.Connection = RunService.RenderStepped:Connect(function()
+        FrameCount = FrameCount + 1
+        local Now = tick()
+        local Dt = Now - LastUpdateTime
+
+        if Dt >= 1 then
+            local Fps = math.round(FrameCount / Dt)
+            local Elapsed = Now - FpsStartTime
+            local H = math.floor(Elapsed / 3600)
+            local M = math.floor((Elapsed % 3600) / 60)
+            local S = math.floor(Elapsed % 60)
+
+            local Ping = 0
+            pcall(function()
+                Ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+            end)
+
+            FPSLabel.Text = string.format("FPS: %d", Fps)
+            PingLabel.Text = string.format("Ping: %d ms", Ping)
+            PlaytimeLabel.Text = string.format("%dh %dm %ds", H, M, S)
+
+            LastUpdateTime = Now
+            FrameCount = 0
+        end
+    end)
+
+    local function Cleanup()
+        if FpsData.Connection then
+            FpsData.Connection:Disconnect()
+            FpsData.Connection = nil
+        end
+        for _, conn in ipairs(FpsData.AnimatedConnections) do
+            pcall(function() conn:Disconnect() end)
+        end
+        FpsData.AnimatedConnections = {}
+        if FpsData.ShineCheckConnection then
+            pcall(function() FpsData.ShineCheckConnection:Disconnect() end)
+            FpsData.ShineCheckConnection = nil
+        end
+        if FpsData.GUI then
+            FpsData.GUI:Destroy()
+            FpsData.GUI = nil
+        end
+    end
+
+    return FpsCounter, Cleanup
+end
+
+local function ToggleFpsCounter(State)
+    FpsData.Enabled = State
+
+    if State then
+        if not FpsData.GUI then
+            CreateFpsCounter()
+        end
+    else
+        if FpsData.GUI then
+            if FpsData.Connection then
+                FpsData.Connection:Disconnect()
+                FpsData.Connection = nil
+            end
+            for _, conn in ipairs(FpsData.AnimatedConnections) do
+                pcall(function() conn:Disconnect() end)
+            end
+            FpsData.AnimatedConnections = {}
+            if FpsData.ShineCheckConnection then
+                pcall(function() FpsData.ShineCheckConnection:Disconnect() end)
+                FpsData.ShineCheckConnection = nil
+            end
+            FpsData.GUI:Destroy()
+            FpsData.GUI = nil
+        end
+    end
+end
+
+ToggleFpsCounter(true)
+
+local secSettingsFps = Tabs.Settings:AddSection("FPS Counter", "solar/gauge-bold")
+secSettingsFps:AddToggle("FPSCounterToggle", {
+    Title = "Show FPS Counter",
+    Description = "Toggle the FPS counter display",
+    Default = true,
+    Callback = function(Value)
+        ToggleFpsCounter(Value)
+    end
+})
