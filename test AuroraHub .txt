@@ -151,6 +151,81 @@ Tabs.empty:SetEmptyState({
 
 Fluent.NotifyInsideWindow = true
 
+-- Responsive UI Scale (does not modify TesUlVip.lua)
+task.spawn(function()
+    local OkScale, ErrScale = pcall(function()
+        local CoreGui = game:GetService("CoreGui")
+        local TargetGui = nil
+        local Deadline = tick() + 8
+        while tick() < Deadline do
+            TargetGui = CoreGui:FindFirstChild("GoonWares")
+            if TargetGui then break end
+            task.wait(0.25)
+        end
+        if not TargetGui then return end
+
+        local MainWindowFrame = nil
+        for _, obj in ipairs(TargetGui:GetDescendants()) do
+            if obj:IsA("Frame") and obj.AbsoluteSize.X >= 320 and obj.AbsoluteSize.Y >= 220 then
+                local hasTitle = false
+                for _, child in ipairs(obj:GetDescendants()) do
+                    if child:IsA("TextLabel") and string.find(tostring(child.Text), "DraconicHub", 1, true) then
+                        hasTitle = true
+                        break
+                    end
+                end
+                if hasTitle then
+                    MainWindowFrame = obj
+                    break
+                end
+            end
+        end
+        if not MainWindowFrame then return end
+
+        local UiScale = MainWindowFrame:FindFirstChildOfClass("UIScale")
+        if not UiScale then
+            UiScale = Instance.new("UIScale")
+            UiScale.Name = "ResponsiveUIScale"
+            UiScale.Parent = MainWindowFrame
+        end
+
+        local BaseW = isMobile and 854 or 1280
+        local BaseH = isMobile and 480 or 720
+        local MinScale = isMobile and 0.65 or 0.75
+        local MaxScale = isMobile and 1.25 or 1.45
+
+        local function ApplyViewportScale()
+            local Cam = workspace.CurrentCamera
+            if not Cam then return end
+            local vp = Cam.ViewportSize
+            if vp.X <= 0 or vp.Y <= 0 then return end
+            local ratio = math.min(vp.X / BaseW, vp.Y / BaseH)
+            local clamped = math.clamp(ratio, MinScale, MaxScale)
+            pcall(function()
+                UiScale.Scale = clamped
+            end)
+        end
+
+        ApplyViewportScale()
+
+        local Cam = workspace.CurrentCamera
+        if Cam then
+            Cam:GetPropertyChangedSignal("ViewportSize"):Connect(ApplyViewportScale)
+        end
+        workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(function()
+            local newCam = workspace.CurrentCamera
+            if newCam then
+                ApplyViewportScale()
+                newCam:GetPropertyChangedSignal("ViewportSize"):Connect(ApplyViewportScale)
+            end
+        end)
+    end)
+    if not OkScale then
+        warn("[ResponsiveUI] Skipped safely: " .. tostring(ErrScale))
+    end
+end)
+
+
 FpsData = {
     GUI = nil,
     Connection = nil,
